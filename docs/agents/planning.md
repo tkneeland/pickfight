@@ -12,6 +12,7 @@ invoked skill.
 
 | Classification | Trigger | Required consideration |
 |---|---|---|
+| confirmed team policy | Ticket is an epic or labelled `needs-plan` | Run /atlas-plan first (hive.md rule 14); /atlas-red-team per the red-team policy below. |
 | Atlas recommendation | Ticket lacks a clear problem, outcome, or bounded decision | Return to /grill-with-docs, Wayfinder, /to-spec, or /to-tickets as appropriate. |
 | discovered repository fact | Change touches the weapon, movement, damage, or the round lifecycle | The weapon is a single object serving movement, damage and blocking, and the session is endless. Read `CONTEXT.md` and ADR-0004 through ADR-0007 before designing against these. |
 
@@ -37,7 +38,7 @@ tickets from unresolved material.
 
 ## Review and publication
 
-Red-team policy: Not required by default for this solo hackathon prototype. Can still be invoked manually (/atlas-red-team) on any specific plan worth stress-testing..
+Red-team policy: Required on epics and on any ticket that touches player saves or persistence, networking or online play, logins, tokens or secrets, or hive automation that handles git or merges. Skipped otherwise unless the owner asks (hive.md rule 14).
 
 Storage: **repository**. Drafts before approval:
 **true**. A repository spec uses
