@@ -42,8 +42,8 @@
     ".gitignore": "51662d61f56fc55514c50fbc54f5990fb61140503f2ea54d143c848559e2e6f8",
     "CLAUDE.md": "2429339e87ee6efe36ba261d52feedbd3fa882d1e7fe013e0dbf61a625b4cef7",
     "README.md": "825f176fb86a5ec73077dbedfffa8a91cd728dc7cdf3f7d7c51055e981da0f48",
-    "docs/agents/issue-tracker.md": "fe3dbe885e886b00b1c069dc1d30c4e1b5295530386219922ef24d619dfcaaa4",
-    "docs/agents/planning.md": "11f8428ffbb57da423d30f2bd25710dcc846a2c0192f8b4721e87a822810f3b7",
+    "docs/agents/issue-tracker.md": "20146293989347eb22522b03b98bda3d31181d80335415ea251d6eb54327520f",
+    "docs/agents/planning.md": "1672ca532ecbc8ed1ee69eb0e213466ec40c6cabfcc77a8d9e65bcf9dcb4a316",
     "docs/agents/testing.md": "5ccdd6bdbcc403b81127600eeeb2fd457160b03fc0f0e4c38a38cfddf1aa9fe8",
     "docs/agents/tooling.md": "5c2ef236311c0ce724124172ef7390e92a077e5070985300df364acaea6403a8",
     "docs/atlas-operators-guide.md": "4bbbd48abf1c25dcc6e862ee80f9e548bf0fb35180fa56fd399abaea91721442"
