@@ -52,7 +52,7 @@ if [ "$DRY" = 0 ]; then
   screen -ls 2>/dev/null | grep -Fq ".$(hive_screen automerge)	" ||
     screen -dmS "$(hive_screen automerge)" bash -c "HIVE_ACCOUNT=$HIVE_ACCOUNT bash $(printf '%q' "$HIVE_DIR/windows/hive-supervise.sh") automerge"
   screen -ls 2>/dev/null | grep -q "\.$SESSION[[:space:]]" && exit 0   # a session is already working
-  [ "$(git -C "$ROOT" branch --show-current 2>/dev/null)" = "$MAIN_BRANCH" ] && git -C "$ROOT" pull -q --ff-only 2>/dev/null
+  hive_checkout_idle "$ROOT" && git -C "$ROOT" pull -q --ff-only 2>/dev/null
 fi
 git -C "$ROOT" fetch -q origin 2>/dev/null
 

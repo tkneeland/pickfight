@@ -66,6 +66,36 @@ unset HIVE_MSG_DAILY_MAX
 reset; for i in 1 2 3 4 5 6 7 8 9 10; do send INFO "n$i"; done
 check "budget: default 100 lets 10 INFO through" "$(sent_type INFO)" 10
 
+# 1b capped liveness (issue #155): HELLO keeps its hourly cadence past 70% up to HIVE_MSG_HELLO_STOP_PCT (default 100); other drops are
+# logged once per 30 min per type with a suppressed count; USAGE/INFO are never exempt
+dropn() { grep -c "dropped $1:" "$LOG"; }
+reset; export HIVE_MSG_DAILY_MAX=10
+HIVE_NOW=$((base - 7200)) send HELLO alice; check "capped: HELLO below 70% is unaffected (no gate in send)" "$(sent_type HELLO)" 1
+reset
+for i in 1 2 3 4 5 6 7; do send INFO "n$i"; done   # 7 of 10 = exactly 70%, last send at base
+send HELLO alice; check "capped: HELLO at exactly 70% right after a send: held (rc 4)" "$?" 4
+for m in 1 2 3 4 5; do HIVE_NOW=$((base + m * 60)) send HELLO alice; HIVE_NOW=$((base + m * 60)) send USAGE "1% 2%"; done
+check "capped: HELLO drops logged once in the window" "$(dropn HELLO)" 1
+check "capped: USAGE drops logged once in the window" "$(dropn USAGE)" 1
+check "capped: INFO not dropped yet (never tried past 7)" "$(dropn INFO)" 0
+HIVE_NOW=$((base + 1860)) send USAGE "1% 2%"
+check "capped: logged again at exactly 30 min after the last log" "$(dropn USAGE)" 2
+check "capped: the repeat names the suppressed count" "$(grep -c 'dropped USAGE.*(4 more suppressed)' "$LOG")" 1
+HIVE_NOW=$((base + 100)) send USAGE "1% 2%"   # (stamp is base+1860) clock went backwards: counts as expired
+check "capped: a backwards clock logs instead of hiding" "$(dropn USAGE)" 3
+HIVE_NOW=$((base + 3599)) send HELLO alice; check "capped: HELLO at gate - 1 s held" "$?" 4
+check "capped: no HELLO yet" "$(sent_type HELLO)" 0
+HIVE_NOW=$((base + 3600)) send HELLO alice; check "capped: HELLO at exactly the gate goes out (rc 0)" "$?" 0
+HIVE_NOW=$((base + 3700)) send HELLO alice; check "capped: next HELLO held for the gate" "$(sent_type HELLO)" 1
+HIVE_NOW=$((base + 7200)) send HELLO alice; check "capped: second HELLO an hour later (n 9 of 10)" "$(sent_type HELLO)" 2
+HIVE_MSG_HELLO_STOP_PCT=90 HIVE_NOW=$((base + 10800)) send HELLO alice; check "capped: HELLO stop is configurable (90% of 10 = 9 used: held)" "$?" 4
+HIVE_HELLO_GATE_SECS=4000 HIVE_NOW=$((base + 10800)) send HELLO alice; check "capped: the gate is configurable (3600 s since last send < 4000)" "$?" 4
+HIVE_NOW=$((base + 10800)) send HELLO alice; check "capped: default stop 100: the 10th send is a HELLO" "$(sent_type HELLO)" 3
+HIVE_NOW=$((base + 14400)) send HELLO alice; check "capped: HELLO at 100% of the budget stops" "$(sent_type HELLO)" 3
+check "capped: USAGE never exempt" "$(sent_type USAGE)" 0
+HIVE_NOW=$((base + 86400)) send INFO "next UTC day"; check "capped: a new UTC day restarts the budget" "$(sent_type INFO)" 8
+unset HIVE_MSG_DAILY_MAX
+
 # 2 HTTP 429: back off until now + retry-after, logged once; nothing is sent until then; header dump cleaned up
 reset
 HIVE_TEST_CODE=429 HIVE_TEST_RA=40000 send CLAIM 5; check "429: send fails" "$?" 3
@@ -173,12 +203,18 @@ case $part in volume?)
 # 9 steady-state volume: 24 h of unchanged usage, the beacon and the heartbeat every 10 min: <= 60 sends. Run as three 8 h slices
 # (volume1..3, each its own file under all.sh and so its own watchdog), each <= 20 sends, so the three together stay <= 60.
 reset; snap 10 20 $r5
+# Each beacon tick also runs five zero-token side jobs (TM liveness tick #185, coverage-gap FIRE, TM state, stalls, daily self-test); each
+# is dozens of spawns (hive-tm-check, gh/jq loops) and was 85% of the slice's run time, enough to hit the watchdog under load (#188).
+# The first tick of the slice runs them for real, so a side job that sends in steady state still fails the <= 20 count; later ticks
+# stub them (they have their own tests: tm-liveness.sh, tm-fire.sh, tm-state.sh, stalls.sh, selftest.sh). Time is HIVE_NOW, never slept.
+stub_side_jobs() { for j in tm-tick tm-fire tm-state stalls selftest; do printf '#!/bin/bash\nexit 0\n' > "$AG/hive-$j.sh"; done; }
 # every iteration starts two bash scripts; a Windows process spawn is ~10x slower, so Git Bash samples every 30 min (still <= 20)
 step=10; [ "$HIVE_TEST_WIN" = 1 ] && step=30
 k=${part#volume}; m=$(( (k - 1) * 480 )); end=$(( k * 480 ))
 while [ $m -lt $end ]; do
   HIVE_NOW=$((base + m * 60)) bash "$AG/hive-beacon.sh"
   HIVE_NOW=$((base + m * 60)) bash "$AG/hive-msg.sh" heartbeat >/dev/null
+  [ $m = $(( (k - 1) * 480 )) ] && stub_side_jobs
   m=$((m + step))
 done
 n=$(sends); check "volume: at most 20 sends in 8 h slice $k (got $n)" "$([ "$n" -le 20 ] && echo ok)" ok

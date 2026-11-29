@@ -90,6 +90,8 @@ refresh_usage() {
 nudged=0; idle_nudged=0; relogged=0
 while true; do
   refresh_usage
+  # liveness HELLO (issue #154) while the session is up: in the background, one at a time, never for a dead session
+  if session_up && { [ -z "${hello_pid:-}" ] || ! kill -0 "$hello_pid" 2>/dev/null; }; then bash "$HIVE_DIR/hive-msg.sh" hello >/dev/null 2>&1 & hello_pid=$!; fi
   if ! session_up; then
     echo "$(date '+%F %T %Z') starting $SESSION"
     start_session

@@ -4,6 +4,7 @@
 . "$(dirname "$0")/lib.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/hive-control-test.XXXXXX") || exit 1; trap 'rm -rf "$T"' EXIT
 hive_fixture "$T" || exit 1
+printf '#!/bin/bash\nexit 0\n' > "$AG/hive-selftest.sh"   # the beacon runs the daily self-test (#134): not here
 mkdir -p "$T/state"
 export HIVE_STATE_DIR=$T/state HIVE_ACCOUNT=alice HIVE_CONTROL_NOBEACON=1 HIVE_DRY_RUN=1
 fails=0

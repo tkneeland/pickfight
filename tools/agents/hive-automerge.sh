@@ -57,11 +57,11 @@ while true; do
       gh pr merge "$P" --repo "$slug" $MF --delete-branch >/dev/null 2>&1 && { echo "$(date '+%F %T') MERGED $slug#$P"; merged=1; rm -f "$STUCK_DIR/$sk-$P"; }
     done
     if [ $merged -eq 1 ]; then
-      if [ "$(git -C "$rp" branch --show-current 2>/dev/null)" = "$MAIN_BRANCH" ]; then
+      if hive_checkout_idle "$rp"; then
         { git -C "$rp" fetch -q && git -C "$rp" merge -q --ff-only "origin/$MAIN_BRANCH"; } 2>/dev/null || echo "$(date '+%F %T') WARN: $rp not fast-forwarded"
         ( cd "$rp" && hive_run_install )
       else
-        echo "$(date '+%F %T') $rp is not on $MAIN_BRANCH: not updated, no install"
+        echo "$(date '+%F %T') $rp is dirty or not on $MAIN_BRANCH: not updated, no install"
       fi
     fi
   done

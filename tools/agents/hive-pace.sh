@@ -1,7 +1,7 @@
 #!/bin/bash
 # Pace governor (issue #274), zero tokens: plain shell/awk/jq over the usage snapshot, never an LLM call.
 # Goal: use this machine's 5h window in exactly 5 hours (not 1-2 h and then dead, not under budget), without blowing the 7d cap.
-#   hive-pace.sh [state]   prints AHEAD | ON_PACE | BEHIND | BURN
+#   hive-pace.sh [state]   prints AHEAD | ON_PACE | BEHIND | BURN | UNKNOWN
 #       elapsed5 = (5h - (r5 - now)) / 5h; the target is used5 ~= elapsed5 x 100
 #       AHEAD   used5 > target + PACE_MARGIN (the tuned knob, 5..20, default 10; or the weekly guard below): start no new workers; prefer cheap work
 #       BEHIND  used5 < target - PACE_BEHIND_MARGIN (fixed, default 10), or no 5h window yet (r5 = 1970 / past): start another worker, up to MAX_WORKERS
@@ -12,7 +12,10 @@
 #       BURN    the 7d reset is <= PACE_BURN_HOURS (default 24) away and 100 - used7 > (1 - elapsed7) x 100 + PACE_BURN_MARGIN (default 5):
 #               the week is under-used, so spend it before the reset. Replaces any 5h state (never AHEAD on the 5h pace), starts workers
 #               like BEHIND, and `max` is max + 1 (cap 4). The weekly floor / 100% stop below still force AHEAD. `tune` ignores windows that saw BURN.
-#       Missing, unreadable or stale (> PACE_STALE_SECS, default 1800) snapshot -> ON_PACE (never start a burst on bad data).
+#       Weekly BEHIND (issue #184): ON_PACE becomes BEHIND when used7 < elapsed7 x stop - 15, at any point of the week.
+#       UNKNOWN Missing, unreadable or stale (> PACE_STALE_SECS, default 1800) snapshot (never a burst on bad data; the floor of one still holds).
+#   hive-pace.sh floor     1 when the floor of one worker applies (ready work anywhere in the stack, no hard weekly stop, no 5h stop, no throttle), else 0
+#   hive-pace.sh need <n>  1 when a worker should start now with <n> running: BEHIND/BURN below the max, any other state below the floor
 #   hive-pace.sh start     same output as state, but refused (exit 1) in a control-panel session (issue #300): run it before every worker start
 #   hive-pace.sh target    the 5h target percent now (elapsed5 x 100, rounded), empty when there is no window or no fresh snapshot
 #   hive-pace.sh explain   one line with every number behind the state
@@ -59,13 +62,17 @@ tuned_max
 isnum "$PACE_MARGIN" || PACE_MARGIN=10
 isnum "$PACE_BURN_HOURS" || PACE_BURN_HOURS=24; isnum "$PACE_BURN_MARGIN" || PACE_BURN_MARGIN=5
 
-# read_snap: sets s_ok (1 = fresh and readable), u5 r5 u7 r7 (integers, empty when unknown) and s_age
+# read_snap: sets s_ok (1 = fresh and readable), u5 r5 u7 r7 (integers, empty when unknown), s_age and, when s_ok is 0, s_why: the
+# reason as one token (missing | unreadable | stale-<n>m | stale-<n>h | no-data) that the beacon carries and the hub spells out
 read_snap() {
-  s_ok=0; u5=""; r5=""; u7=""; r7=""; s_age=""
+  s_ok=0; u5=""; r5=""; u7=""; r7=""; s_age=""; s_why=missing
   [ -s "$snap" ] || return 0
-  local mt line; mt=$(hive_mtime "$snap") || return 0; isnum "$mt" || return 0
+  local mt line; s_why=unreadable; mt=$(hive_mtime "$snap") || return 0; isnum "$mt" || return 0
   s_age=$(( now - mt ))
-  [ "$s_age" -gt "$PACE_STALE_SECS" ] && return 0
+  if [ "$s_age" -gt "$PACE_STALE_SECS" ]; then
+    if [ "$s_age" -ge 3600 ]; then s_why=stale-$(( s_age / 3600 ))h; else s_why=stale-$(( s_age / 60 ))m; fi
+    return 0
+  fi
   line=$(jq -r 'def n: if type=="number" then floor else "-" end;
     [(.rate_limits.five_hour.used_percentage|n), (.rate_limits.five_hour.resets_at|n),
      (.rate_limits.seven_day.used_percentage|n), (.rate_limits.seven_day.resets_at|n)] | join(" ")' "$snap" 2>/dev/null) || return 0
@@ -73,16 +80,17 @@ read_snap() {
 $line
 EOT
   [ "$u5" = - ] && u5=""; [ "$r5" = - ] && r5=""; [ "$u7" = - ] && u7=""; [ "$r7" = - ] && r7=""
-  [ -z "$r5" ] && [ -z "$u5" ] && return 0     # no five_hour data at all (status line before its first API response): not a window
+  [ -z "$r5" ] && [ -z "$u5" ] && { s_why=no-data; return 0; }     # no five_hour data at all (status line before its first API response): not a window
   [ -n "$r5" ] && [ "$r5" -le 86400 ] && r5=""    # 1970: no 5h window started yet
   [ -n "$r7" ] && [ "$r7" -le 86400 ] && r7=""
-  s_ok=1
+  s_ok=1; s_why=""
 }
 # compute: sets state, e5 e7 (3-decimal fractions of the 5h / 7d window gone, or empty when the reset is unknown or past), tgt
 # (integer target % or empty). One awk call does the arithmetic of what used to be five (issue #338): same formulas and rounding.
 compute() {
   state=ON_PACE; e5=""; e7=""; tgt=""; eff_max=$MAX_WORKERS
-  read_snap; [ "$s_ok" = 1 ] || return 0
+  # missing, unreadable or stale data is UNKNOWN (issue #184), never ON_PACE: no burst, but the floor of one still holds (floor_calc)
+  read_snap; [ "$s_ok" = 1 ] || { state=UNKNOWN; return 0; }
   # no 5h window yet, or it is over: BEHIND (nothing used, so catch up). Window but no percentage: the 5h pace cannot be judged
   # (the weekly guard below still applies). PACE_MARGIN is the AHEAD margin (the knob the tuner moves); BEHIND uses its own fixed margin.
   local wk
@@ -98,6 +106,8 @@ $(awk -v r5="$r5" -v r7="$r7" -v n="$now" -v u5="$u5" -v u7="$u7" -v m="$PACE_MA
     wk = (u7 != "" && e7 != "" && r7 - n > g && u7 + 0 > e7 * ws + 5) ? 1 : 0
     # BURN: the 7d reset is near and the week is under-used by more than bm points (issue #31): spend it, never hold on the 5h pace
     if (u7 != "" && e7 != "" && r7 - n <= bh && 100 - u7 > (1 - e7) * 100 + bm) st = "BURN"
+    # weekly BEHIND (issue #184): the week is under-used by more than 15 points at ANY point of it, not only inside the BURN window
+    if (st == "ON_PACE" && u7 != "" && e7 != "" && u7 + 0 < e7 * ws - 15) st = "BEHIND"
     print (e5 == "" ? "-" : e5), (e7 == "" ? "-" : e7), (tgt == "" ? "-" : tgt), st, wk }')
 EOT
   [ "$e5" = - ] && e5=""; [ "$e7" = - ] && e7=""; [ "$tgt" = - ] && tgt=""
@@ -112,12 +122,47 @@ EOT
   return 0
 }
 
-# ready tickets from the status line's cache (hive-status-refresh.sh wrote it; never a GitHub call): "ready me N" or "ready N"
+# ready tickets: the whole stack this machine serves (rule 28), from $HIVE_STATE/ready-stack.txt, which hive-status-refresh.sh writes
+# (first line "<epoch> <total>", then "<repo> <n>" lines; never a GitHub call here). Older than READY_STACK_MAX_AGE_SECS (default
+# 3 h) or missing: the home repo's number from the status line's cache ("ready me N" or "ready N").
 ready_cached() {
-  local n l=""; { read -r l; } 2>/dev/null < "$HIVE_STATE/status-cache.txt"
+  local n="" l="" t="" e f=$HIVE_STATE/ready-stack.txt
+  # no process spawn (issue #338): the age comes from the epoch on the file's first line, not from stat
+  if [ -r "$f" ]; then
+    { read -r l; } 2>/dev/null < "$f"; e=${l%% *}; t=${l#* }; t=${t%%[!0-9]*}
+    isnum "$e" && isnum "$t" && [ $(( now - e )) -le "${READY_STACK_MAX_AGE_SECS:-10800}" ] && { echo "$t"; return 0; }
+  fi
+  { read -r l; } 2>/dev/null < "$HIVE_STATE/status-cache.txt"
   case $l in *"ready me "*) n=${l#*ready me };; *"ready "*) n=${l#*ready };; esac
   n=${n%%[!0-9]*}
   isnum "$n" && echo "$n" || echo 0
+}
+# floor_calc [ready]: sets floor (1 or 0; a numeric ready argument replaces the cached count: hive_pace_now passes 1 for the capacity): the machine keeps at least one worker running in EVERY state (AHEAD, ON_PACE, UNKNOWN too)
+# while ready work exists anywhere in the stack, and nothing stops it: not the hard weekly stop (hive_weekly_stopped, which holds
+# in the reset grace only at 100%), not the 5h stop (FIVE_H_STOP_USED, window open), not a throttle (#179: $HIVE_STATE/throttled
+# exists). Call after compute. With unknown data the last numbers in the snapshot file still apply to the hard stops.
+floor_calc() {
+  local rdy=${1:-} a b c
+  floor=0
+  [ -n "$rdy" ] || rdy=$(ready_cached)
+  isnum "$rdy" && [ "$rdy" -gt 0 ] || return 0
+  [ -e "$HIVE_STATE/throttled" ] && return 0
+  if [ "${s_ok:-0}" = 1 ]; then a=$u7; b=$r7; c=$u5
+  else a=$(hive_weekly_used); b=$(hive_weekly_reset); c=$(hive_five_h_used); r5=$(hive_five_h_reset); fi
+  hive_weekly_stopped "$a" "$b" "${MIN_WEEKLY_REMAINING_FOR_TICKETS:-0}" && return 0
+  if isnum "$c" && [ "$c" -ge "${FIVE_H_STOP_USED:-90}" ] && { ! isnum "$r5" || [ "$r5" -le 0 ] || [ "$r5" -gt "$now" ]; }; then return 0; fi
+  floor=1
+}
+# need <running agents>: how many workers to start right now (0 or 1; the session loops): BEHIND and BURN start another while
+# running < the effective max; every other state (ON_PACE, AHEAD, UNKNOWN) starts one only to reach the floor of one
+cmd_need() {
+  local ag=${1:-0}; isnum "$ag" || ag=0
+  compute; floor_calc
+  case $state in
+    BEHIND|BURN) [ "$ag" -lt "$eff_max" ] && [ "$floor" = 1 ] && { echo 1; return 0; };;
+    *) [ "$ag" -lt "$floor" ] && { echo 1; return 0; };;
+  esac
+  echo 0
 }
 prune_log() {   # drop rows older than 60 days, only when the oldest data row is old (no rewrite per tick)
   local cut=$(( now - 60 * 86400 )) first
@@ -197,20 +242,22 @@ cmd_report() {
     printf '%-18s %6s %-8s %10s %9s %s\n' "$a" "${p5:-?}%" "${ps:--}" "${fw:--}" "${im:--}" "$([ "$ag" -ge 3600 ] && echo "$((ag / 3600))h old" || echo "$((ag / 60))m old")$([ "$ag" -ge "$BEACON_STALE_SECS" ] && echo " STALE")"
   done
 }
-cmd_statewin() {   # state, then lastwin (one line each)
-  compute; echo "$state"; [ -s "$PWIN" ] && tail -n 1 "$PWIN" | awk -F, '$1 ~ /^[0-9]+$/ { print $2, $4 }'; return 0
+cmd_statewin() {   # "<state>[ <why>]" (why: UNKNOWN's reason token), then lastwin (one line each)
+  compute; if [ "$state" = UNKNOWN ]; then echo "$state $s_why"; else echo "$state"; fi; [ -s "$PWIN" ] && tail -n 1 "$PWIN" | awk -F, '$1 ~ /^[0-9]+$/ { print $2, $4 }'; return 0
 }
 [ -n "${HIVE_PACE_LIB:-}" ] && return 0
 case ${1:-state} in
   state) compute; echo "$state";;
   start) hive_guard worker-start || exit 1; compute; echo "$state";;
   target) compute; echo "$tgt";;
-  explain) compute; echo "$state used5=${u5:-?} target=${tgt:-?} margin=$PACE_MARGIN used7=${u7:-?} elapsed7=${e7:-?} max_workers=$MAX_WORKERS eff_max=$eff_max burn_hours=$PACE_BURN_HOURS burn_margin=$PACE_BURN_MARGIN snapshot=$([ "$s_ok" = 1 ] && echo fresh || echo "missing-or-stale")";;
+  explain) compute; echo "$state used5=${u5:-?} target=${tgt:-?} margin=$PACE_MARGIN used7=${u7:-?} elapsed7=${e7:-?} max_workers=$MAX_WORKERS eff_max=$eff_max burn_hours=$PACE_BURN_HOURS burn_margin=$PACE_BURN_MARGIN snapshot=$([ "$s_ok" = 1 ] && echo fresh || echo "$s_why") ready=$(ready_cached)";;
+  floor) compute; floor_calc; echo "$floor";;
+  need) shift; cmd_need "$@";;
   max) compute; echo "$eff_max";;
   log) shift; cmd_log "$@";;
   tune) cmd_tune;;
   statewin) cmd_statewin;;   # state, then lastwin: one call for the beacon (issue #338)
   lastwin) [ -s "$PWIN" ] && tail -n 1 "$PWIN" | awk -F, '$1 ~ /^[0-9]+$/ { print $2, $4 }';;
   report) cmd_report;;
-  *) echo "usage: hive-pace.sh [state|start|target|explain|max|log <agents> [ready]|tune|lastwin|statewin|report]" >&2; exit 2;;
+  *) echo "usage: hive-pace.sh [state|start|target|explain|max|floor|need <agents>|log <agents> [ready]|tune|lastwin|statewin|report]" >&2; exit 2;;
 esac

@@ -84,16 +84,16 @@ watch() {   # watch <account> <mode>: the first line, after one poll and one 1 s
 }
 echo carol > "$T/state/triagemaster"
 # bob idle, the only ready ticket is carol's: not startable for bob
-echo '[{"number":903,"labels":[{"name":"ready-for-agent"},{"name":"p2"}],"assignees":[{"login":"carol"}],"pull_request":null}]' > "$T/issues.json"
-check "full: IDLE_SLOTS" "$(watch bob full)" "IDLE_SLOTS 0/3 active work packages"
+echo '[{"number":903,"labels":[{"name":"ready-for-agent"},{"name":"medium"}],"assignees":[{"login":"carol"}],"pull_request":null}]' > "$T/issues.json"
+check "full: IDLE_SLOTS" "$(watch bob full)" "IDLE_SLOTS 0/1 active work packages"
 check "suggestions: no IDLE_SLOTS without a startable ticket" "$(watch bob suggestions)" SENTINEL
 check "off: no IDLE_SLOTS without a startable ticket" "$(watch bob off)" SENTINEL
-echo '[{"number":904,"labels":[{"name":"ready-for-agent"},{"name":"p2"}],"assignees":[],"pull_request":null}]' > "$T/issues.json"
-check "off: IDLE_SLOTS with a startable ticket" "$(watch bob off)" "IDLE_SLOTS 0/3 active work packages"
+echo '[{"number":904,"labels":[{"name":"ready-for-agent"},{"name":"medium"}],"assignees":[],"pull_request":null}]' > "$T/issues.json"
+check "off: IDLE_SLOTS with a startable ticket" "$(watch bob off)" "IDLE_SLOTS 0/1 active work packages"
 # the triagemaster at its 5h stop (worker target 0, no IDLE_SLOTS): peers' queues are refilled only when full
 echo alice > "$T/state/triagemaster"
 echo '{"rate_limits":{"five_hour":{"used_percentage":95,"resets_at":'$(( $(date +%s) + 3600 ))'},"seven_day":{"used_percentage":10,"resets_at":'$(( $(date +%s) + 4 * 86400 ))'}}}' > "$T/state/usage-snapshot.json"
-echo '[{"number":905,"labels":[{"name":"p2"}],"assignees":[{"login":"alice"}],"pull_request":null}]' > "$T/issues.json"
+echo '[{"number":905,"labels":[{"name":"medium"}],"assignees":[{"login":"alice"}],"pull_request":null}]' > "$T/issues.json"
 check "full: PEER_QUEUE_LOW" "$(watch alice full | cut -d' ' -f1)" PEER_QUEUE_LOW
 check "suggestions: no PEER_QUEUE_LOW" "$(watch alice suggestions)" SENTINEL
 check "off: no PEER_QUEUE_LOW" "$(watch alice off)" SENTINEL

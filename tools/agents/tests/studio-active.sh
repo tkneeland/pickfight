@@ -36,9 +36,9 @@ check "unlisted is in" "$(env_do alice 'hive_is_out dave && echo out || echo in'
 
 # --- out: worker target 0, never a peer, MT label
 check "out: worker target 0" "$(env_do bob 'hive_worker_target')" 0
-check "in: worker target" "$(env_do alice 'hive_worker_target')" 3
+check "in: worker target (no usage snapshot: pace UNKNOWN, floor of one, issue #184)" "$(env_do alice 'hive_worker_target')" 1
 echo "alice max_workers=2" > "$T/studio/account-limits.conf"
-check "in: worker target is the account's hub max_workers" "$(env_do alice 'hive_worker_target')" 2
+check "in: worker target with the hub max_workers 2 (still the floor of one without a snapshot)" "$(env_do alice 'hive_worker_target')" 1
 rm -f "$T/studio/account-limits.conf"
 check "out: not a peer" "$(env_do alice 'hive_peers | tr "\n" " "')" "carol dave "
 check "out: hive_mt" "$(env_do bob 'hive_mt && echo MT || echo AT')" MT
@@ -52,12 +52,12 @@ watch() {   # watch <account>: the watcher's first line, after one poll and one 
   echo "SENTINEL" > "$T/state/msg-wake.txt"; echo carol > "$T/state/triagemaster"
   HIVE_ACCOUNT=$1 HIVE_TICK=1 WATCH_INTERVAL=1 bash "$AG/hive-triage-watch.sh" 2>/dev/null | head -n 1
 }
-echo '[{"number":900,"labels":[{"name":"ready-for-agent"},{"name":"p2"}],"assignees":[{"login":"bob"}],"pull_request":null}]' > "$T/issues.json"
+echo '[{"number":900,"labels":[{"name":"ready-for-agent"},{"name":"medium"}],"assignees":[{"login":"bob"}],"pull_request":null}]' > "$T/issues.json"
 check "out: no MYTICKET" "$(watch bob)" SENTINEL
 sed -i.bak 's/^bob=off/bob=on/; s/bob = off/bob=on/' "$ACT"
 check "in: MYTICKET" "$(watch bob)" "MYTICKET 900"
 echo '[]' > "$T/issues.json"
-check "in: IDLE_SLOTS" "$(watch bob)" "IDLE_SLOTS 0/3 active work packages"
+check "in: IDLE_SLOTS" "$(watch bob)" "IDLE_SLOTS 0/1 active work packages"
 printf 'bob=off\n' > "$ACT"
 check "out: no IDLE_SLOTS" "$(watch bob)" SENTINEL
 
@@ -134,7 +134,7 @@ check "empty file: nobody out" "$(env_do alice 'hive_peers | tr "\n" " "')" "bob
 printf 'carol=on\nalice=off\n' > "$ACT"
 sed -i.bak 's/^STUDIO_REPO=.*/STUDIO_REPO=/' "$T/repo/hive.conf"
 check "no STUDIO_REPO: the cache is ignored" "$(tm)" alice
-check "no STUDIO_REPO: worker target" "$(env_do alice 'hive_worker_target')" 3
+check "no STUDIO_REPO: worker target" "$(env_do alice 'hive_worker_target')" 1
 HIVE_ACCOUNT=alice bash "$AG/hive-at-mode.sh" MT >/dev/null
 check "no studio: local MT still works" "$(env_do alice 'hive_mt && echo MT || echo AT')" MT
 

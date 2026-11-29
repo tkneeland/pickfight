@@ -13,7 +13,7 @@ QUIET=0; [ "${1:-}" = --quiet ] && QUIET=1
 fails=0
 say() { local lvl=$1; shift; [ "$lvl" = FAIL ] && fails=$((fails+1))
   [ "$QUIET" = 1 ] && [ "$lvl" != FAIL ] && [ "$lvl" != WARN ] && return 0; echo "$lvl $*"; }
-age() { local m; m=$(hive_mtime "$1" 2>/dev/null); [ -n "$m" ] && echo $(( $(date +%s) - m )) || echo 999999; }
+age() { hive_file_age "$1"; }
 case $(uname -s) in MINGW*|MSYS*|CYGWIN*) HIVE_WIN=1;; *) HIVE_WIN=0;; esac
 start_cmd() {  # how to (re)start one supervised watcher on this platform
   if [ "$HIVE_WIN" = 1 ]; then echo "run tools/agents/windows/hive-start.ps1"
@@ -23,6 +23,24 @@ start_cmd() {  # how to (re)start one supervised watcher on this platform
 tm=$(hive_triagemaster)
 if hive_is_triagemaster; then say PASS "triagemaster is $HIVE_ACCOUNT"
 else say INFO "triagemaster is $tm, not $HIVE_ACCOUNT (checks below are for whoever holds the role)"; fi
+
+# 1b. TM liveness (issue #185, hive.md "TM liveness"): where the verdict came from, the holder's lease, and whether this account's
+#     own tick reaches the hub (an account whose ticks never arrive can never hold a lease, so it silently loses the role).
+if [ "$SINGLE_ACCOUNT" != 1 ]; then
+  now=$(date +%s); src=""; rsn=""; { read -r src rsn _; } 2>/dev/null < "$HIVE_STATE/.tm-verdict"
+  ht=$(hive_tm_tick_of "$tm"); hta="never"; [ "${ht:-0}" -gt 0 ] && hta="$(( (now - ht) / 60 )) min ago"
+  say INFO "TM verdict from ${src:-unknown} (${rsn:--}); holder $tm last ticked $hta"
+  [ -f "$HIVE_STATE/.tm-tick-why" ] && say INFO "this account is not ticking: $(cat "$HIVE_STATE/.tm-tick-why") (it holds no lease until that clears)"
+  own=$(age "$HIVE_STATE/tm-tick"); mt=$(hive_tm_tick_of "$HIVE_ACCOUNT")
+  if [ "$own" -lt 600 ]; then
+    if [ ! -f "$HIVE_STATE/peer-ticks.txt" ]; then
+      say WARN "this machine has no peer-ticks.txt: its hub runner is too old to relay ticks (update hive-voice.mjs and restart it, hive.sh voice), so the hive sees its TM lease only through channel TICKs"
+    elif [ "${mt:-0}" -le 0 ] || [ $(( now - mt )) -ge 600 ]; then
+      if hive_is_triagemaster; then lvl=FAIL; else lvl=WARN; fi
+      say $lvl "this account ticks locally but its tick is not reaching the hub or the channel (newest seen $( [ "${mt:-0}" -gt 0 ] && echo "$(( (now - mt) / 60 )) min ago" || echo never)): check the hub runner (hive.sh voice) and msg.conf, or the role moves to the next account within $(( TM_LEASE_SECS / 60 )) min"
+    else say PASS "TM tick reaches the hub ($(( (now - mt) / 60 )) min ago)"; fi
+  fi
+fi
 
 # 2. AT mode (rule 1), ticket-maker mode (rule 11), worker target (rule 2).
 mode=$(bash "$HIVE_DIR/hive-at-mode.sh" 2>/dev/null)
@@ -47,12 +65,16 @@ if [ "${HIVE_TM_CHECK_SKIP_PROCS:-0}" != 1 ]; then
   if [ "$SINGLE_ACCOUNT" = 1 ]; then :
   elif [ "$a" -lt 300 ]; then say PASS "private channel listener alive (supervisor ${a}s ago)"
   else say FAIL "private channel listener not supervised (msg-status.json stale): $(start_cmd msg) (rule 17: never stays down)"; fi
-  if LC_ALL=C pgrep -f "HIVE_ACCOUNT=$HIVE_ACCOUNT.*hive-automerge" >/dev/null 2>&1 || [ "$(age "$HIVE_STATE/automerge-status.json")" -lt 86400 ]; then say PASS "automerge supervised"
+  if hive_automerger_up "$REPO" || LC_ALL=C pgrep -f "HIVE_ACCOUNT=$HIVE_ACCOUNT.*hive-automerge" >/dev/null 2>&1 || [ "$(age "$HIVE_STATE/automerge-status.json")" -lt 86400 ]; then say PASS "automerge supervised"
   else say WARN "automerge not seen: green review-passed PRs wait ($(start_cmd automerge))"; fi
 fi
 if [ "$SINGLE_ACCOUNT" = 1 ]; then say INFO "single-account mode: no private channel or peers"
 elif hive_channel_fresh 2>/dev/null; then say PASS "peer beacons fresh on the private channel"
-else say WARN "no peer USAGE beacon under ${BEACON_FRESH_HOURS}h old: peers may be offline, or this listener is deaf (check msg.conf)"; fi
+else
+  nu=$(hive_newest_usage)
+  if [ -n "$nu" ]; then say WARN "no peer USAGE beacon under ${BEACON_FRESH_HOURS}h old (newest: ${nu#* }, $(( ($(date +%s) - ${nu%% *}) / 60 )) min ago): peers may be offline, or this listener is deaf (check msg.conf)"
+  else say WARN "no peer USAGE beacon in the inbox at all: peers may be offline, or this listener is deaf (check msg.conf)"; fi
+fi
 
 # 4b. Peers (rule 27, issue #34): a peer with agents 0 or a stale beacon is ASKed only when nothing explains it. Its reason
 #     (hive.sh status prints the same words: held: AHEAD / weekly floor / 5h stop / weekly guard, beacon held: send cap,
@@ -60,13 +82,7 @@ else say WARN "no peer USAGE beacon under ${BEACON_FRESH_HOURS}h old: peers may 
 if [ "$SINGLE_ACCOUNT" != 1 ]; then
   for p in $(hive_peers); do
     hive_is_reserve "$p" && continue
-    ag=$(hive_peer_agents "$p"); rsn=$(hive_idle_reason "$p" "$ag" "?")
-    if [ -z "$rsn" ] && [ "$ag" = 0 ] && [ "$TRACKER" = github ] && [ "$PRIVATE" != 1 ]; then
-      # the one reason that needs GitHub: no ready ticket assigned to it
-      rn=$(gh issue list --repo "$REPO" --label ready-for-agent --assignee "$p" --state open -L 100 --json number -q length 2>/dev/null)
-      [ "$rn" = 0 ] && rsn="no ready tickets"
-    fi
-    hive_beacon "$p"   # (hive_idle_reason ran in a subshell)
+    hive_peer_beacon_state "$p"; ag=$pb_ag; rsn=$pb_reason
     if [ -n "$rsn" ]; then say INFO "peer $p: $rsn"
     elif [ "$ag" = 0 ] || [ "$b_age" -ge "$BEACON_STALE_SECS" ]; then
       say WARN "peer $p: agents $ag, beacon $(( b_age / 60 )) min old, and no reason on its line: hive-ask.sh $p \"why?\" (rule 27)"
@@ -91,11 +107,13 @@ fi
 if [ "$TRACKER" != github ] || [ "$PRIVATE" = 1 ]; then
   [ "$fails" = 0 ] && { say INFO "tm-check: all duties covered"; exit 0; }; say INFO "tm-check: $fails FAIL(s)"; exit 1
 fi
-# 6. Untriaged backlog (the UNTRIAGED wake should keep this at zero).
-u=$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" 2>/dev/null | jq -s 'add // [] | [.[] | select(.pull_request==null) | select(((.labels|map(.name)|map(test("^p[123]$"))|any)|not) or ((.assignees|length)==0))] | length' 2>/dev/null)
+# 6. Untriaged backlog (the UNTRIAGED wake should keep this at zero). The beacon, decisions and meta issues are never untriaged work
+# (the same skip list as hive-triage-watch.sh), so they never count here.
+skip=" ${BEACON_ISSUE:-} ${DECISIONS_ISSUE:-} ${META_TICKETS:-} "
+u=$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" 2>/dev/null | jq -s --arg skip "$skip" 'add // [] | [.[] | select(.pull_request==null) | select(. as $i | ($skip | contains(" \($i.number) ")) | not) | select(((.labels|map(.name)|map(test("^(critical|high|medium|low|p[123])$"))|any)|not) or ((.assignees|length)==0))] | length' 2>/dev/null)
 if [ -z "$u" ]; then say WARN "could not count untriaged issues"
 elif [ "$u" = 0 ]; then say PASS "no untriaged issues"
-else say WARN "$u open issue(s) missing a p1/p2/p3 label or an assignee: triage them"; fi
+else say WARN "$u open issue(s) missing a priority label (critical/high/medium/low) or an assignee: triage them"; fi
 
 # 7. Review gate (rule 12): open PRs 2h+ old with no review label; review-blocked PRs idle 2h+ (stale re-check).
 if prs=$(gh pr list --repo "$REPO" --state open -L 200 --json number,updatedAt,createdAt,isDraft,labels 2>/dev/null) && [ -n "$prs" ]; then
@@ -103,9 +121,9 @@ if prs=$(gh pr list --repo "$REPO" --state open -L 200 --json number,updatedAt,c
   while IFS='|' read -r n created updated labels draft; do
     [ -z "$n" ] && continue; c=$(hive_iso_to_epoch "$created"); up=$(hive_iso_to_epoch "$updated")
     case ",$labels," in
-      *,review-blocked,*) [ -n "$up" ] && [ $((now - up)) -ge 7200 ] && stale="$stale #$n";;
+      *,review-blocked,*) [ -n "$up" ] && [ $((now - up)) -ge $HIVE_REVIEW_LIMIT_SECS ] && stale="$stale #$n";;
       *,review-passed,*) ;;
-      *) [ "$draft" = false ] && [ -n "$c" ] && [ $((now - c)) -ge 7200 ] && unrev="$unrev #$n";;
+      *) [ "$draft" = false ] && [ -n "$c" ] && [ $((now - c)) -ge $HIVE_REVIEW_LIMIT_SECS ] && unrev="$unrev #$n";;
     esac
   done <<EOT
 $(echo "$prs" | jq -r '.[] | "\(.number)|\(.createdAt)|\(.updatedAt)|\([.labels[].name] | join(","))|\(.isDraft)"')
@@ -118,19 +136,13 @@ else say WARN "could not list open PRs"; fi
 # 7b. Studio-wide review gate (rules 7, 12, 28): one triagemaster for every stacked repo, so an open non-draft PR in another
 #     stacked repo with no review label 2h+ after it opened is a stall (its own PRs included: it never waits on itself).
 if hive_is_triagemaster && [ -n "$STUDIO_REPO" ]; then
-  now=$(date +%s); late=""
+  late=""
   while read -r r; do
     [ -z "$r" ] && continue
     [ "$(printf '%s' "$r" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "${REPO:-}" | tr '[:upper:]' '[:lower:]')" ] && continue
-    while IFS='|' read -r n created; do
-      [ -z "$n" ] && continue; c=$(hive_iso_to_epoch "$created")
-      [ -n "$c" ] && [ $((now - c)) -ge 7200 ] && late="$late $r#$n"
-    done <<EOT
-$(gh pr list --repo "$r" --state open -L 100 --json number,createdAt,isDraft,labels </dev/null 2>/dev/null |
-  jq -r '.[] | select((.isDraft | not) and ([.labels[].name] | any(. == "review-passed" or . == "review-blocked") | not)) | "\(.number)|\(.createdAt)"' 2>/dev/null)
-EOT
+    for n in $(hive_late_prs "$r"); do late="$late $r#$n"; done
   done <<EOT
-$(bash "$HIVE_DIR/hive-stack.sh" list 2>/dev/null)
+$(hive_stack_repos)
 EOT
   if [ -n "$late" ]; then say WARN "stacked-repo PR(s) open 2h+ with no review label:$late: review them now with your reviewer subagent (hive-stack.sh review; rules 12, 28)"
   else say PASS "no stacked-repo PR waits 2h+ for review"; fi

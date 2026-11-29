@@ -52,6 +52,7 @@ server.on("upgrade", (req, sock) => {
     else if (m.type === "delta") log(`DELTA ${n} ${m.id} ${m.text}`);
     else if (m.type === "done") log(`DONE ${n} ${m.id} ${m.text}`);
     else if (m.type === "error") log(`ERROR ${n} ${m.id} ${m.error}`);
+    else if (m.type === "summary") log(`SUMMARY ${n} ${m.id} ${m.text ?? "ERR " + m.error}`);
     else log(`OTHER ${n} ${s}`);
     if (m.type === "hello" && n === 1) {
       send({ type: "role", active: true });
@@ -62,6 +63,9 @@ server.on("upgrade", (req, sock) => {
       send({ type: "ask", id: "a4", from: "bob", tab: "studio", text: "HOOK FAILS", context: context() });
     }
     if (m.type === "hello" && n === 2) {
+      send({ type: "presence", at: 1800000200, seen: { alice: 1800000000, tester: 1800000200, "bad handle": 5 } });
+      send({ type: "presence", at: Math.floor(Date.now() / 1000) - 100, seen: { tester: 1 }, ticks: { alice: Math.floor(Date.now() / 1000) - 160, "bad handle": 5 }, tm: { "example/game1": "alice", "EXAMPLE/other": "bob", "example/nope": "carol" } });
+      send({ type: "summarize", id: "s1", prompt: "WRITE BULLETS" });
       send({ type: "control", id: "c1", repo: "example/other", action: "ticketmaker", value: "off" });
       send({ type: "control", id: "c2", repo: "example/other", action: "shell", value: "rm -rf /" });
       send({ type: "control", id: "c3", repo: "example/other", action: "toString", value: "x" });
@@ -97,6 +101,7 @@ cat > "$T/claude" <<'EOF'
 n=1; until mkdir "$FAKE_DIR/slot.$n" 2>/dev/null; do n=$((n+1)); done   # atomic: asks on different tabs run at once
 printf '%s\n' "$@" > "$FAKE_DIR/args.$n"; pwd > "$FAKE_DIR/cwd.$n"; cat > "$FAKE_DIR/stdin.$n"
 env | grep -c HUB_VOICE_TOKEN > "$FAKE_DIR/tokenenv.$n"
+if grep -qx -- 'text' "$FAKE_DIR/args.$n"; then echo "- Fake bullet"; exit 0; fi   # a summarize run: plain text
 if grep -q 'PLEASE FAIL' "$FAKE_DIR/stdin.$n"; then echo "fake claude: boom" >&2; exit 3; fi
 if grep -q 'PLEASE HANG' "$FAKE_DIR/stdin.$n"; then exec sleep 30; fi
 echo '{"type":"system","subtype":"init"}'
@@ -120,6 +125,10 @@ printf 'HUB_URL=http://127.0.0.1:%s/\nHUB_VOICE_TOKEN=s3cret-voice-token\n' "$(c
 mkdir -p "$T/hive/example__other/tester" "$T/otherag"
 echo "$T/otherag" > "$T/hive/example__other/tester/checkout"
 printf '#!/bin/bash\necho "$HIVE_ACCOUNT $* token=${HUB_VOICE_TOKEN:-none}" >> "%s/control.log"\necho "{\\"ticketmaker\\":\\"$2\\"}"\n' "$T/fake" > "$T/otherag/hive-control.sh"
+# the triagemaster's state record (issue #149): this account's own record is sent; one held by someone else is not
+printf '{"v":1,"repo":"example/game1","holder":"tester","tickAt":1800000000,"unassigned":[]}\n' > "$ST/tm-state.json"
+printf '{"v":1,"repo":"example/other","holder":"alice","tickAt":1800000000}\n' > "$T/hive/example__other/tester/tm-state.json"
+date +%s > "$ST/tm-tick"   # a fresh TM liveness tick (issue #185): sent to the hub once
 env -u HUB_URL -u HUB_VOICE_TOKEN -u HIVE_VOICE_MODEL HIVE_VOICE_TIMEOUT=2 HIVE_STATE="$ST" HIVE_HANDLE=tester HIVE_VOICE_CLAUDE="$T/claude" FAKE_DIR="$T/fake" \
   "${NODE[@]}" "$AG/hive-voice.mjs" 2>"$T/runner.err" & RP=$!
 
@@ -177,6 +186,35 @@ for c in c1 c2 c3 c4; do
   check "control $c refused" "$(grep -c "\"type\":\"control-result\",\"id\":\"$c\",\"ok\":false,\"error\":\"not an allowed control\"" "$HL")" 1
 done
 check "control never ran" "$(cat "$T/fake/control.log" 2>/dev/null)" ""
+# 7c presence (issue #129): the hub's who-is-live frame lands in peer-presence.txt (the newest frame wins), junk handles dropped
+wait_for 'control-result.*c1' "$HL" 50
+check "presence file" "$(cat "$ST/peer-presence.txt" 2>/dev/null | tr '\n' '|')" "tester 1|"
+# 7c' TM liveness (issue #185): ticks land in peer-ticks.txt in this machine's clock (the hub's clock was 100 s behind, so a
+# tick 60 s before the hub's now is 60 s before local now), in every project dir; the hub's verdict per repo in hub-tm.txt
+for _ in $(seq 1 50); do [ -s "$T/hive/example__other/tester/hub-tm.txt" ] && break; sleep 0.1; done
+tk=$(awk '$1 == "alice" {print $2}' "$ST/peer-ticks.txt" 2>/dev/null); age=$(( $(date +%s) - ${tk:-0} ))
+check "peer tick shifted to the local clock" "$([ "$age" -ge 55 ] && [ "$age" -le 70 ] && echo ok || echo "age $age")" ok
+check "peer ticks: junk handle dropped" "$(grep -c 'bad' "$ST/peer-ticks.txt")" 0
+check "peer ticks in the other project dir too" "$(awk '$1 == "alice"' "$T/hive/example__other/tester/peer-ticks.txt" | wc -l | tr -d ' ')" 1
+check "hub verdict for this repo" "$(cat "$ST/hub-tm.txt" 2>/dev/null)" alice
+check "hub verdict for the other repo (case-insensitive)" "$(cat "$T/hive/example__other/tester/hub-tm.txt" 2>/dev/null)" bob
+wait_for '"type":"tick"' "$HL" 50
+check "a fresh tm-tick goes to the hub once per connection" "$([ "$(grep -c '"type":"tick"' "$HL")" -ge 1 ] && echo yes)" yes
+check "presence frame not 'ignored'" "$(grep -c 'ignored message type presence' "$ST/voice.log")" 0
+# 7d the TM state record goes to the hub as a tm-state frame, only when this account holds the role (issue #149)
+wait_for '"type":"tm-state"' "$HL" 50
+check "tm-state sent for the project this account is TM of" "$([ "$(grep -c '"type":"tm-state","repo":"example/game1","state":{"v":1,"repo":"example/game1","holder":"tester"' "$HL")" -ge 1 ] && echo yes)" yes
+check "tm-state not sent for a record someone else holds" "$(grep -c 'example/other.*tm-state\|tm-state.*example/other' "$HL")" 0
+check "voice prompt explains context.tm and orders" "$(grep -c 'context.tms' "$A")" 1
+check "voice prompt: ticket-maker is studio-wide, beacon field not a setting" "$(grep -c 'studio-wide per repo' "$A")" 1
+# 7e follow-ups from a plain-language ask (issue #156): the voice ends its reply with an @follow line the hub acts on
+check "voice prompt: @follow for a hub-watchable target" "$(grep -cF '`@follow <target> [Nd]`' "$A")" 1
+check "voice prompt: @follow ask for a condition the hub can't watch" "$(grep -cF '`@follow ask <project id>' "$A")" 1
+check "voice prompt: @follow only on the member's own ask" "$(grep -cF "latest message asks to be told" "$A")" 1
+# 7f a hub `summarize` (issue #178) is answered with one plain claude run: the prompt on stdin, no tools, no chat message
+wait_for '^SUMMARY 2 s1 ' "$HL" 50
+check "summarize answered with claude's text" "$(grep '^SUMMARY 2 s1 ' "$HL")" "SUMMARY 2 s1 - Fake bullet"
+check "summarize gives claude no tools" "$(grep -l '^text$' "$T"/fake/args.* | xargs grep -c 'allowedTools' | awk -F: '{s+=$2} END {print s}')" 0
 # 8 SIGTERM stops it cleanly
 kill -TERM $RP; for _ in $(seq 1 30); do kill -0 $RP 2>/dev/null || break; sleep 0.1; done
 check "sigterm exit" "$(kill -0 $RP 2>/dev/null && echo running || { wait $RP; echo "exit $?"; })" "exit 0"

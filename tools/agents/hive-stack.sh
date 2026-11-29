@@ -1,13 +1,19 @@
 #!/bin/bash
 # Usage: hive-stack.sh list | next | triage | review | claim <owner/repo> <n> | checkout <owner/repo>
 # The studio's project priority stack (hive.md rule 28): the studio repo's hive/projects.conf, edited from the hub, top line
-# first. Workers take tickets by project rank first, then p1/p2/p3, so work on a repo ranked above this game comes first.
+# first. Workers take tickets by priority first (critical, high, medium or unlabelled, low), then project rank, then oldest (grill R3 Q3,
+# #131): a high anywhere beats a medium in the hive, and among equal priorities a higher-ranked repo comes first.
 #   list               the stack, one repo per line (this game's REPO appended when the stack doesn't list it)
-#   next               the first ready ticket this account may take in a repo ranked ABOVE this game: "<repo> <n> <title>",
-#                      exit 0; nothing above has one: exit 1. In a hive game (its repo has a hive.conf) only tickets its
+#   next               the best ready ticket this account may take in ANOTHER stacked repo: "<repo> <n> <title>", exit 0.
+#                      Every repo in the stack is weighed, this game included: best priority wins, then the higher-ranked
+#                      repo, then the oldest. Exit 1 when the winner is in this game (take this game's ticket as usual) or
+#                      no repo has one. In a hive game (its repo has a hive.conf) only tickets its
 #                      triagemaster assigned to this account count (rule 5). In a repo with no hive of its own (the hive's
 #                      own repo, claude-hive) any open ready-for-agent ticket counts that nobody is assigned to or claimed
-#                      in the last 24h. Order: p1, p2, p3, unlabelled, then oldest.
+#                      in the last 24h.
+#   ready              "<repo> <n>" per stacked repo (this game's too): how many ready tickets this account may take there (the same
+#                      test as next); "<repo> ?" when GitHub could not be read. hive-status-refresh.sh caches the total in
+#                      $HIVE_STATE/ready-stack.txt for the pace governor's floor of one worker (issue #184); never run per beacon tick.
 #   triage             one triagemaster for the whole studio (rule 7): on its machine, "<repo> <n> <title>" for each open
 #                      issue in EVERY repo in the stack (self-serve and hive games alike, this game included) that is not
 #                      triaged yet (no ready-for-agent, ready-for-human, needs-info or wontfix label, so needs-triage and
@@ -17,7 +23,7 @@
 #                      merges them, rules 12 and 28), exit 0; on any other machine, or with none, exit 1.
 #   claim <repo> <n>   take such a self-serve ticket: refuses one already assigned or claimed; assigns this account and
 #                      comments "[CLAIM] <account>". Exit 1 when someone else has it.
-#   checkout <repo>    a clone of the repo for working its tickets, in $HIVE_CHECKOUT_DIR/<repo-name> (default: beside this
+#   checkout <repo>    (never switches branches: see #175) a clone of the repo for working its tickets, in $HIVE_CHECKOUT_DIR/<repo-name> (default: beside this
 #                      game's checkout; never under ~/.claude, where headless sessions cannot edit), fetched
 #                      and on its default branch; prints the path. An old clone under ~/.claude/hive/checkouts is moved
 #                      when clean, else left alone with a note. Work there in a worktree, never on its default branch.
@@ -51,18 +57,18 @@ has_hive() {
   [ "$v" = 1 ]
 }
 
-# "<n>\t<title>" for each ready ticket this account may take in a repo, best first
+# "<p>\t<n>\t<title>" (p: 1-4 for critical, high, medium, low; unlabelled counts as medium; the old p1, p2, p3 map to high, medium, low until #132 retires them) for each ready ticket this account may take in a repo, best first
 ready_in() {
   local repo=$1 me; me=$(lc "$HIVE_ACCOUNT")
-  local q='[.[] | {n: .number, t: .title, a: [.assignees[].login | ascii_downcase], p: ([.labels[].name] | if index("p1") then 1 elif index("p2") then 2 elif index("p3") then 3 else 4 end)}]'
-  local all; all=$(gh issue list -R "$repo" -s open -l ready-for-agent -L 100 --json number,title,assignees,labels -q "$q" 2>/dev/null) || return 0
+  local q='[.[] | {n: .number, t: .title, a: [.assignees[].login | ascii_downcase], p: ([.labels[].name] | if index("critical") then 1 elif (index("high") or index("p1")) then 2 elif (index("low") or index("p3")) and ((index("medium") or index("p2")) | not) then 4 else 3 end)}]'
+  local all; all=$(gh issue list -R "$repo" -s open -l ready-for-agent -L 100 --json number,title,assignees,labels -q "$q" 2>/dev/null) || return 1
   if has_hive "$repo"; then
-    printf '%s' "$all" | jq -r --arg me "$me" '[.[] | select(.a | index($me))] | sort_by(.p, .n) | .[] | "\(.n)\t\(.t)"'
+    printf '%s' "$all" | jq -r --arg me "$me" '[.[] | select(.a | index($me))] | sort_by(.p, .n) | .[] | "\(.p)\t\(.n)\t\(.t)"'
   else
-    printf '%s' "$all" | jq -r --arg me "$me" '[.[] | select((.a | length) == 0 or (.a | index($me)))] | sort_by(.p, .n) | .[] | "\(.n)\t\(.t)"' |
-      while IFS=$'\t' read -r n t; do
+    printf '%s' "$all" | jq -r --arg me "$me" '[.[] | select((.a | length) == 0 or (.a | index($me)))] | sort_by(.p, .n) | .[] | "\(.p)\t\(.n)\t\(.t)"' |
+      while IFS=$'\t' read -r p n t; do
         claimed_by_other "$repo" "$n" && continue
-        printf '%s\t%s\n' "$n" "$t"
+        printf '%s\t%s\t%s\n' "$p" "$n" "$t"
       done
   fi
 }
@@ -80,6 +86,16 @@ claimed_by_other() {
 
 case $cmd in
   list) hive_studio_sync; stack ;;
+  ready)
+    hive_studio_sync
+    while read -r repo; do
+      if out=$(ready_in "$repo" </dev/null); then
+        c=0; while IFS= read -r l; do [ -n "$l" ] && c=$((c + 1)); done <<EOT
+$out
+EOT
+        echo "$repo $c"
+      else echo "$repo ?"; fi
+    done < <(stack) ;;
   triage|review)
     hive_studio_sync
     hive_is_triagemaster || exit 1
@@ -99,11 +115,19 @@ case $cmd in
     exit 1 ;;
   next)
     hive_studio_sync
+    # priority first, then stack rank (the walk order), then oldest (ready_in's order): a strictly better priority
+    # further down the stack beats the current best; a tie keeps the higher-ranked repo. critical is the best there is.
+    best_p=9 best=""
     while read -r repo; do
-      [ "$(lc "$repo")" = "$(lc "${REPO:-}")" ] && break
       first=$(ready_in "$repo" | head -n 1)
-      [ -n "$first" ] && { printf '%s %s\n' "$repo" "${first/$'\t'/ }"; exit 0; }
+      [ -n "$first" ] || continue
+      p=${first%%$'\t'*}
+      [ "$p" -lt "$best_p" ] || continue
+      best_p=$p
+      if [ "$(lc "$repo")" = "$(lc "${REPO:-}")" ]; then best=""; else best="$repo ${first#*$'\t'}"; fi
+      [ "$p" -le 1 ] && break
     done < <(stack)
+    [ -n "$best" ] && { printf '%s\n' "${best/$'\t'/ }"; exit 0; }
     exit 1 ;;
   claim)
     repo=${2:-}; n=${3:-}
@@ -129,8 +153,12 @@ case $cmd in
       else mkdir -p "$HIVE_CHECKOUT_DIR" && mv "$old" "$dir" && echo "note: moved clone $old -> $dir" >&2; fi
     fi
     if [ -d "$dir/.git" ]; then
-      git -C "$dir" fetch -q origin && git -C "$dir" checkout -q "$(git -C "$dir" symbolic-ref --short refs/remotes/origin/HEAD | sed 's#^origin/##')" \
-        && git -C "$dir" merge -q --ff-only "$(git -C "$dir" symbolic-ref --short refs/remotes/origin/HEAD)" || { echo "cannot update $dir" >&2; exit 2; }
+      # never switch the branch of a clone someone may be working in (#175): fetch is always safe; fast-forward only a clean clone
+      # already on the default branch. Otherwise leave it alone: callers work in a worktree off it, so any state will do.
+      git -C "$dir" fetch -q origin || { echo "cannot update $dir" >&2; exit 2; }
+      db=$(git -C "$dir" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')
+      if [ -n "$db" ] && hive_checkout_idle "$dir" "$db"; then git -C "$dir" merge -q --ff-only "origin/$db" || { echo "cannot update $dir" >&2; exit 2; }
+      else echo "note: $dir is dirty or not on ${db:-its default branch}: fetched only, branch untouched" >&2; fi
     else
       mkdir -p "$HIVE_CHECKOUT_DIR" && gh repo clone "$repo" "$dir" -- -q || { echo "cannot clone $repo" >&2; exit 2; }
     fi

@@ -56,4 +56,18 @@ if [ "$SINGLE_ACCOUNT" != 1 ]; then
   done
   [ -n "$pu" ] && agents=$'\n'"peers${pu# ·}$agents"
 fi
+# stack-wide ready count for the pace governor's floor of one worker (issue #184): hive-stack.sh ready walks every stacked repo, so at
+# most every 10 min; the file's first line is "<epoch> <total>", then "<repo> <n>". A failed read never writes a 0 over good data.
+rsf=$HIVE_STATE/ready-stack.txt; rse=0; { read -r rse _; } 2>/dev/null < "$rsf"; case $rse in ''|*[!0-9]*) rse=0;; esac
+rtry=0; { read -r rtry; } 2>/dev/null < "$rsf.try"; case $rtry in ''|*[!0-9]*) rtry=0;; esac
+if [ $(( $(date +%s) - rse )) -ge 600 ] && [ $(( $(date +%s) - rtry )) -ge 300 ]; then
+  date +%s > "$rsf.try"
+  rs=$(bash "$HIVE_DIR/hive-stack.sh" ready 2>/dev/null </dev/null); rt=0; rbad=0
+  while read -r _r rn; do case $rn in ''|'?') [ -n "$_r" ] && rbad=1;; *[!0-9]*) ;; *) rt=$((rt + rn));; esac; done <<EOT
+$rs
+EOT
+  if [ -n "$rs" ] && { [ "$rt" -gt 0 ] || [ "$rbad" = 0 ]; }; then
+    { echo "$(date +%s) $rt"; echo "$rs"; } > "$rsf.tmp.$$" && mv "$rsf.tmp.$$" "$rsf"
+  fi
+fi
 printf 'agents %d/%s · %s · PRs %s · last merge #%s %s · tm %s%s\n' "$n" "$min" "$rd" "$prs" "${lm%% *}" "$ago" "$tm" "$agents" > "$out.tmp.$$" && mv "$out.tmp.$$" "$out"
