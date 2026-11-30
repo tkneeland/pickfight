@@ -56,4 +56,7 @@ if [ "$SINGLE_ACCOUNT" != 1 ]; then
   done
   [ -n "$pu" ] && agents=$'\n'"peers${pu# ·}$agents"
 fi
+# stack-wide ready count for the pace governor's floor of one worker (issues #184, #216): hive-ready-refresh.sh owns it, so the
+# beacon tick and `hive-pace.sh need` keep it fresh on a machine whose status line never renders; it rate-limits itself.
+bash "$HIVE_DIR/hive-ready-refresh.sh" >/dev/null 2>&1 </dev/null
 printf 'agents %d/%s · %s · PRs %s · last merge #%s %s · tm %s%s\n' "$n" "$min" "$rd" "$prs" "${lm%% *}" "$ago" "$tm" "$agents" > "$out.tmp.$$" && mv "$out.tmp.$$" "$out"

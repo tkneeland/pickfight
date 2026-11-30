@@ -9,6 +9,7 @@
 #                              message on the private channel only on a change or hourly. On Windows the status line's own
 #                              refresh can stop, which froze the beacon at 0%.
 #   hive-supervise.sh msg        keeps `hive-msg.sh listen` alive (private ntfy channel) and runs `hive-msg.sh heartbeat` every 60 s.
+#                              HIVE_MSG_LISTEN_ONLY=1 skips the heartbeat (the watchdog's listener for a stack repo's channel).
 #                              Holds msg-run.pid (shared with `hive-msg.sh run`): a second channel supervisor exits at once.
 #                              The other kinds hold supervise-<kind>.pid the same way.
 #                              macOS: screen -dmS hive-msg-<repo>-<account> bash tools/agents/windows/hive-supervise.sh msg
@@ -21,6 +22,21 @@
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 status() {  # status <state> [line]
   jq -n --arg s "$1" --arg l "${2:-}" --arg t "$(now)" --arg a "$HIVE_ACCOUNT" '{account:$a,state:$s,line:$l,at:$t}' > "$HIVE_STATE/$KIND-status.json"
+}
+# backoff: a daemon is about to be restarted (issue #179). hive-throttle.sh crash records it and prints the wait: 0 normally, exponential
+# once it restarted more than K times in M minutes. The wait is logged (throttle.log) and shown as status "backoff" (the hub's amber).
+backoff() {
+  local d; d=$(bash "$HIVE_DIR/hive-throttle.sh" crash "$KIND" 2>/dev/null); case $d in ''|*[!0-9]*) d=0;; esac
+  [ "$d" -gt 0 ] || return 0
+  # issue #219: $HIVE_STATE/backoff-<kind> = "<since> <until>" (epoch s) for hive-beacon.sh (bo=), which the hub turns into amber/red.
+  # `since` carries over from the previous wait while this one starts within 2 min of its end, so a crash loop reads as ONE episode;
+  # the marker lapses by itself 2 min after `until` (no cleanup, nothing to leave behind when a supervisor is killed).
+  local n since os="" ou=""; n=$(date +%s); since=$n
+  [ -r "$HIVE_STATE/backoff-$KIND" ] && read -r os ou < "$HIVE_STATE/backoff-$KIND"
+  case $os$ou in *[!0-9]*) os=""; ou="";; esac
+  [ -n "$os" ] && [ -n "$ou" ] && [ $(( n - ou )) -le 120 ] && since=$os
+  echo "$since $(( n + d ))" > "$HIVE_STATE/backoff-$KIND"
+  status backoff "$KIND restarting too fast; waiting ${d}s"; sleep "$d" & wait $!
 }
 KIND=${1:-}
 # one supervisor per kind per state dir (msg uses hive-msg.sh's own lock below). A second copy, e.g. one started under
@@ -41,19 +57,19 @@ case $KIND in
         echo "$(now) $line" > "$HIVE_STATE/triage-wake.txt"; echo "$(now) $line" >> "$HIVE_STATE/triage-wake.log"
         status woke "$line"; sleep 300
       else
-        status exited-no-output; sleep 60
+        status exited-no-output; backoff; sleep 60
       fi
     done;;
   automerge)
     while true; do
       status running
       bash "$HIVE_DIR/hive-automerge.sh" >> "$HIVE_STATE/automerge.log" 2>&1
-      status exited; sleep 60
+      status exited; backoff; sleep 60
     done;;
   beacon)
     [ "$SINGLE_ACCOUNT" = 1 ] && { echo "single-account mode: no beacon" >&2; exit 0; }
     while true; do
-      snap=$HIVE_STATE/usage-snapshot.json
+      snap=$HIVE_ACCT_STATE/usage-snapshot.json
       [ $(( $(date +%s) - $(hive_mtime "$snap" 2>/dev/null || echo 0) )) -ge 300 ] && bash "$HIVE_DIR/hive-usage.sh" --no-beacon
       if bash "$HIVE_DIR/hive-beacon.sh"; then status ok; else status failed "see beacon.log"; fi
       sleep 300
@@ -69,10 +85,11 @@ case $KIND in
     trap 'stop_listener; hive_pidunlock "$LOCK"' EXIT
     while true; do
       if [ -z "$lp" ] || ! kill -0 "$lp" 2>/dev/null; then
-        [ -n "$lp" ] && kill -- -"$lp" 2>/dev/null   # sweep a half-dead pipeline before restarting
+        [ -n "$lp" ] && { kill -- -"$lp" 2>/dev/null; backoff; }   # sweep a half-dead pipeline before restarting; back off a crash loop (#179)
         set -m; bash "$HIVE_DIR/hive-msg.sh" listen >> "$HIVE_STATE/msg-listen.log" 2>&1 & lp=$!; set +m
       fi
-      bash "$HIVE_DIR/hive-msg.sh" heartbeat >> "$HIVE_STATE/msg-heartbeat.log" 2>&1 || true
+      # HIVE_MSG_LISTEN_ONLY=1 (a stack repo's channel, started by hive-watchdog.sh): the listener alone, no HELLO/peer-silent heartbeat
+      [ -n "${HIVE_MSG_LISTEN_ONLY:-}" ] || bash "$HIVE_DIR/hive-msg.sh" heartbeat >> "$HIVE_STATE/msg-heartbeat.log" 2>&1 || true
       bash "$HIVE_DIR/hive-msg.sh" status "listener pid $lp"   # msg-status.json, with quota (the 429 backoff) when blocked
       sleep 60 & wait $!   # interruptible, so a stop signal is handled at once
     done;;
@@ -94,7 +111,7 @@ case $KIND in
     trap 'stop_runner; hive_pidunlock "$SLOCK"' EXIT
     while true; do
       if [ -z "$vp" ] || ! kill -0 "$vp" 2>/dev/null; then
-        [ -n "$vp" ] && echo "$(now) runner exited; restarting" >> "$HIVE_STATE/voice-runner.log"
+        [ -n "$vp" ] && { echo "$(now) runner exited; restarting" >> "$HIVE_STATE/voice-runner.log"; backoff; }
         node "${flags[@]}" "$HIVE_DIR/hive-voice.mjs" >> "$HIVE_STATE/voice-runner.log" 2>&1 & vp=$!
       fi
       status running "runner pid $vp"

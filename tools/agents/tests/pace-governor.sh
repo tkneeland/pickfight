@@ -51,8 +51,8 @@ snap() {
 }
 st() { bash "$PACE" state; }
 WK=604800; HALFWK=302400
-# weekly fixture: used7 20 at half the week: well under the weekly pace, so only the 5h pace decides
-W7="20 $HALFWK"
+# weekly fixture: used7 40 at half the week: under the weekly line but inside the 15-point weekly BEHIND margin, so only the 5h pace decides
+W7="40 $HALFWK"
 
 # 1 early in the window (10% elapsed, target 10): used 0 is on pace, 30 is ahead
 snap 0 16200 $W7;  check "early 0% ON_PACE" "$(st)" ON_PACE
@@ -90,11 +90,11 @@ snap 20 9000 100 36000;  check "100% in the reset grace window: AHEAD" "$(st)" A
 export MIN_WEEKLY_REMAINING_FOR_TICKETS=100; snap 0 0 0 0; check "min-remaining 100: always AHEAD" "$(st)" AHEAD
 unset MIN_WEEKLY_REMAINING_FOR_TICKETS
 # 6 missing, unreadable or stale snapshot: ON_PACE, never a burst
-rm -f "$SNAP";      check "missing snapshot ON_PACE" "$(st)" ON_PACE
-echo "not json" > "$SNAP"; check "garbage snapshot ON_PACE" "$(st)" ON_PACE
-echo "{\"model\":{\"display_name\":\"x\"}}" > "$SNAP"; check "snapshot without rate_limits ON_PACE" "$(st)" ON_PACE
+rm -f "$SNAP";      check "missing snapshot UNKNOWN" "$(st)" UNKNOWN
+echo "not json" > "$SNAP"; check "garbage snapshot UNKNOWN" "$(st)" UNKNOWN
+echo "{\"model\":{\"display_name\":\"x\"}}" > "$SNAP"; check "snapshot without rate_limits UNKNOWN" "$(st)" UNKNOWN
 printf '{"rate_limits":{"five_hour":{"resets_at":%s},"seven_day":{"used_percentage":99,"resets_at":%s}}}' $((now + 9000)) $((now + HALFWK)) > "$SNAP"; check "5h used unknown: weekly guard still AHEAD" "$(st)" AHEAD
-snap 0 0 $W7 7200;  check "stale snapshot (2h, would be BEHIND) ON_PACE" "$(st)" ON_PACE
+snap 0 0 $W7 7200;  check "stale snapshot (2h, would be BEHIND) UNKNOWN" "$(st)" UNKNOWN
 snap 0 0 $W7 600;   check "10 min old snapshot still counts" "$(st)" BEHIND
 snap 0 0 $W7 0; set_mtime "$SNAP" $((now + 600)); check "future mtime is fresh" "$(st)" BEHIND
 # 6b BURN (issue #31): the 7d reset within PACE_BURN_HOURS (24) and the week under pace by more than PACE_BURN_MARGIN (5)
@@ -132,8 +132,8 @@ check "BURN window beyond the grace: reset 30h away reads BURN" "$(snap 90 9000 
 check "MIN_WEEKLY floor still forces AHEAD in BURN" "$(snap 90 9000 40 $((30 * H)); PACE_BURN_HOURS=48 MIN_WEEKLY_REMAINING_FOR_TICKETS=60 st)" AHEAD
 check "...a floor not yet reached leaves BURN" "$(snap 90 9000 40 $((30 * H)); PACE_BURN_HOURS=48 MIN_WEEKLY_REMAINING_FOR_TICKETS=20 st)" BURN
 check "MIN_WEEKLY_REMAINING 100 forces AHEAD in BURN" "$(snap 90 9000 0 $((30 * H)); PACE_BURN_HOURS=48 MIN_WEEKLY_REMAINING_FOR_TICKETS=100 st)" AHEAD
-snap 90 9000 40 $((10 * H)) 7200; check "stale snapshot with BURN numbers: ON_PACE" "$(st)" ON_PACE
-rm -f "$SNAP"; check "missing snapshot: ON_PACE not BURN" "$(st)" ON_PACE
+snap 90 9000 40 $((10 * H)) 7200; check "stale snapshot with BURN numbers: UNKNOWN" "$(st)" UNKNOWN
+rm -f "$SNAP"; check "missing snapshot: UNKNOWN not BURN" "$(st)" UNKNOWN
 # BURN windows are logged and tune ignores them
 rm -f "$S"/pace-*.csv "$S/.pace-window" "$S/pace-tuning.conf"
 ws=$((now - 3600)); we=$((ws + 18000))
@@ -172,7 +172,7 @@ rm -f "$S"/pace-*.csv "$S/.pace-window"; snap 34 10800 $W7
 echo "agents 1/3 · ready me 4 / bob 2 · PRs 0" > "$S/status-cache.txt"
 bash "$PACE" log 2
 check "log header" "$(head -n 1 "$S/pace-log.csv")" "epoch,used5,elapsed5,used7,elapsed7,agents,pace_state,ready_tickets"
-check "log row" "$(sed -n 2p "$S/pace-log.csv")" "$now,34,0.400,20,0.500,2,ON_PACE,4"
+check "log row" "$(sed -n 2p "$S/pace-log.csv")" "$now,34,0.400,40,0.500,2,ON_PACE,4"
 HIVE_NOW=$((now + 30)) bash "$PACE" log 2; check "no second row within a minute" "$(wc -l < "$S/pace-log.csv" | tr -d ' ')" 2
 HIVE_NOW=$((now + 90)) bash "$PACE" log 0 7; check "second row after a minute" "$(wc -l < "$S/pace-log.csv" | tr -d ' ')" 3
 check "explicit ready arg" "$(tail -n 1 "$S/pace-log.csv" | cut -d, -f8)" 7
@@ -272,8 +272,11 @@ check "report has one row per account" "$(echo "$rep" | wc -l | tr -d ' ')" 6
 rm -f "$S"/pace-*.csv "$S"/.usage-last-sent "$S"/.pace-window "$S/msg-inbox.log" "$S/curl.log"; : > "$S/curl.log"
 echo "HIVE_MSG_TOPIC=hive-testtopic" > "$S/msg.conf"
 snap 0 0 $W7; touch "$SNAP"
+# the beacon also runs hive-tm-fire.sh (issue #122; real tm-check FAILs in this fixture and its FIRE would be a second curl): stub it out
+printf '#!/bin/bash\nexit 0\n' > "$AG/hive-tm-fire.sh"
+printf '#!/bin/bash\nexit 0\n' > "$AG/hive-selftest.sh"   # daily self-test (#134)
 bash "$AG/hive-beacon.sh"
-check "beacon sent" "$(grep -c '^curl ' "$S/curl.log")" 1
+check "beacon sent" "$(grep -c "^curl .* -d " "$S/curl.log")" 1   # sends only (#185: the beacon's TM tick re-runs succession, whose usage backfill is a read)
 check "beacon text has pace=BEHIND" "$(grep -c 'USAGE .* pace=BEHIND' "$S/curl.log")" 1
 check "beacon without a closed window has no win5=" "$(grep -c 'win5=' "$S/curl.log")" 0
 check "beacon tick logged a pace row" "$(grep -c "^$now," "$S/pace-log.csv")" 1
@@ -301,11 +304,120 @@ rm -f "$S"/.msg-usage-nudge-*; : > "$S/curl.log"
 echo "$(date -u +%s)|bob|USAGE|? 31% $far r5=$far agents=0 at=$(iso $now)" > "$S/msg-inbox.log"
 bash "$AG/hive-msg.sh" heartbeat >/dev/null 2>&1; check "5h ? with a real weekly: no ASK" "$(sent_ask)" 0
 
+# 14b issue #184: UNKNOWN, weekly BEHIND, the floor of one worker, the stack-wide ready count
+DAY=86400
+rdy() { printf '%s %s\nexample/project 1\nexample/other %s\n' "$now" "$1" "$(( $1 - 1 ))" > "$S/ready-stack.txt"; }   # ready-stack.txt: the stack-wide cache
+noready() { rm -f "$S/ready-stack.txt"; echo "agents 0/3 · ready me 0 · PRs 0" > "$S/status-cache.txt"; }
+rm -f "$S/throttled" "$S"/pace-*.csv "$S/.pace-window"
+# bug 3, weekly BEHIND at any point of the week (Sam: 4% weekly, 4 days left, no workers)
+snap 50 9000 4 $((4 * DAY)); rdy 2
+check "Sam: 4% weekly with 4 days left, 5h on pace: BEHIND" "$(st)" BEHIND
+check "Sam: no workers, ready work: start one" "$(bash "$PACE" need 0)" 1
+check "Sam: BEHIND starts another up to the max" "$(bash "$PACE" need 2)" 1
+check "Sam: at the max, no more" "$(bash "$PACE" need 3)" 0
+snap 50 9000 35 $HALFWK; check "weekly 35 at half the week: 50-15 is not under, ON_PACE" "$(st)" ON_PACE
+snap 50 9000 34 $HALFWK; check "weekly 34 at half the week: BEHIND" "$(st)" BEHIND
+snap 50 9000 4 $((4 * DAY)) 
+export MIN_WEEKLY_REMAINING_FOR_TICKETS=20
+snap 50 9000 24 $HALFWK; check "stop 80: line is 40, margin 15: 24 is BEHIND" "$(st)" BEHIND
+snap 50 9000 25 $HALFWK; check "stop 80: 25 at half the week: ON_PACE" "$(st)" ON_PACE
+unset MIN_WEEKLY_REMAINING_FOR_TICKETS
+snap 90 9000 4 $((4 * DAY)); check "a 5h AHEAD is not turned BEHIND by the weekly under-use" "$(st)" AHEAD
+# bug 1, stale or missing data is UNKNOWN with its reason, floor of one, no burst
+snap 0 0 40 $((10 * H)) $((3 * H)); rdy 2
+check "stale 3h: UNKNOWN" "$(st)" UNKNOWN
+check "stale 3h: statewin carries the reason" "$(bash "$PACE" statewin | head -n 1)" "UNKNOWN stale-3h"
+check "stale 3h: explain says why" "$(bash "$PACE" explain | grep -c 'snapshot=stale-3h')" 1
+snap 0 0 40 $((10 * H)) 1200;  check "20 min is fresh enough (limit 30)" "$(st)" BURN
+snap 0 0 40 $((10 * H)) 2400;  check "40 min old: reason in minutes" "$(bash "$PACE" statewin | head -n 1 | sed 's/stale-4[01]m/stale-40m/')" "UNKNOWN stale-40m"
+rm -f "$SNAP";                 check "missing: reason" "$(bash "$PACE" statewin | head -n 1)" "UNKNOWN missing"
+echo "nope" > "$SNAP";         check "garbage: reason" "$(bash "$PACE" statewin | head -n 1)" "UNKNOWN unreadable"
+echo '{"x":1}' > "$SNAP";      check "no rate limits: reason" "$(bash "$PACE" statewin | head -n 1)" "UNKNOWN no-data"
+snap 0 0 40 $((10 * H)) $((3 * H))
+check "UNKNOWN: no burst (max stays the max)" "$(bash "$PACE" max)" 3
+check "UNKNOWN: floor 1 with ready work" "$(bash "$PACE" floor)" 1
+check "UNKNOWN, 0 workers: start one" "$(bash "$PACE" need 0)" 1
+check "UNKNOWN, 1 worker: no second" "$(bash "$PACE" need 1)" 0
+check "UNKNOWN: hive_pace_now says UNKNOWN" "$( . "$AG/hive-env.sh"; hive_pace_now; echo "$p_state $p_floor" )" "UNKNOWN 1"
+check "UNKNOWN: at-mode label" "$(bash "$AG/hive-at-mode.sh")" "AT·unknown"
+snap 0 0 100 $((3 * DAY)) $((3 * H)); check "UNKNOWN with the last weekly at 100%: the hard stop still holds, floor 0" "$(bash "$PACE" floor)" 0
+snap 0 0 40 $((10 * H)) $((3 * H)); noready
+check "UNKNOWN with nothing ready anywhere: floor 0" "$(bash "$PACE" floor)" 0
+# bugs 2 and 4, the TM machine over the weekly line with ready work keeps one worker (46% used at 37% of the week)
+snap 50 9000 46 $(( WK * 63 / 100 )); rdy 12
+check "TM machine: 46% at 37% of the week is AHEAD (weekly guard)" "$(st)" AHEAD
+check "TM machine: floor 1" "$(bash "$PACE" floor)" 1
+check "TM machine: 0 workers, start one" "$(bash "$PACE" need 0)" 1
+check "TM machine: AHEAD only blocks workers beyond the first" "$(bash "$PACE" need 1)" 0
+check "TM machine: hive_worker_target is 1, not 0" "$( . "$AG/hive-env.sh"; hive_worker_target 2>/dev/null )" 1
+snap 50 9000 46 $(( WK * 63 / 100 )); noready
+check "TM machine: nothing ready, no floor" "$(bash "$PACE" need 0)" 0
+check "TM machine: nothing ready: the target stays 1 (capacity, so the TM sees the idle slot) but need is 0" "$( . "$AG/hive-env.sh"; hive_worker_target 2>/dev/null )" 1
+rdy 12
+touch "$S/throttled"; check "throttled machine (#179): no floor" "$(bash "$PACE" need 0)" 0
+check "throttled machine: target 0" "$( . "$AG/hive-env.sh"; hive_worker_target 2>/dev/null )" 0
+rm -f "$S/throttled"
+snap 50 9000 90 $(( 3 * DAY )); check "weekly at the stop 3 days out: AHEAD" "$(st)" AHEAD
+export MIN_WEEKLY_REMAINING_FOR_TICKETS=10
+check "hard weekly stop (90 of 90): no floor" "$(bash "$PACE" need 0)" 0
+check "hard weekly stop: target 0" "$( . "$AG/hive-env.sh"; hive_worker_target 2>/dev/null )" 0
+unset MIN_WEEKLY_REMAINING_FOR_TICKETS
+snap 50 9000 100 $(( 3 * DAY )); check "100% weekly: no floor" "$(bash "$PACE" floor)" 0
+snap 50 9000 100 36000;          check "100% weekly in the reset grace: still no floor" "$(bash "$PACE" floor)" 0
+snap 95 9000 46 $(( WK * 63 / 100 )); check "5h stop (95 of 90, window open): no floor" "$(bash "$PACE" floor)" 0
+snap 50 9000 46 $(( WK * 63 / 100 )); check "back under the 5h stop: floor" "$(bash "$PACE" floor)" 1
+snap 80 9000 46 $(( WK * 63 / 100 )); check "5h AHEAD with ready work: floor still 1" "$(bash "$PACE" need 0)" 1
+snap 50 9000 50 $HALFWK;             check "ON_PACE with 0 workers and ready work: start one (bug 2)" "$(bash "$PACE" need 0)" 1
+check "ON_PACE with 1 worker: keep it" "$(bash "$PACE" need 1)" 0
+# stale usage past USAGE_STALE_HOURS (6): one worker, not zero
+snap 50 9000 50 $HALFWK $((7 * H))
+check "usage over 6h old: target is the floor of one" "$( . "$AG/hive-env.sh"; hive_worker_target 2>/dev/null )" 1
+# bug 5, the ready count is the whole stack, from the cache, never GitHub
+snap 50 9000 50 $HALFWK; echo "agents 0/3 · ready me 0 · PRs 0" > "$S/status-cache.txt"
+rdy 7; check "stack total (7) wins over the home status line (0)" "$(bash "$PACE" explain | sed 's/.* ready=//')" 7
+bash "$PACE" log 0; check "pace-log ready_tickets is the stack total" "$(tail -n 1 "$S/pace-log.csv" | cut -d, -f8)" 7
+printf '%s 5\nexample/other 5\n' "$((now - 4 * H))" > "$S/ready-stack.txt"
+check "a stack cache older than 3h is ignored: home status line" "$(bash "$PACE" explain | sed 's/.* ready=//')" 0
+echo "agents 0/3 · ready me 3 / bob 9 · PRs 0" > "$S/status-cache.txt"
+check "fallback reads the home 'ready me' count" "$(bash "$PACE" explain | sed 's/.* ready=//')" 3
+rm -f "$S/ready-stack.txt"
+# the stack count itself: hive-stack.sh ready, with gh stubbed (two stacked repos), and a GitHub failure
+mkdir -p "$T/studio2"; printf 'example/project\nexample/other\n' > "$T/studio2/projects.conf"; touch "$T/studio2/.synced-at"   # synced just now: no studio fetch
+cp "$T/bin/gh" "$T/bin/gh.real"
+cat > "$T/bin/gh" <<'STUB'
+#!/bin/bash
+case "$*" in
+  *"issue list"*"example/other"*) [ -n "$GH_FAIL" ] && exit 1; printf '[{"n":5,"t":"a","a":[],"p":2},{"n":6,"t":"b","a":["alice"],"p":4}]';;
+  *"issue list"*) echo '[{"n":1,"t":"x","a":["alice"],"p":1}]';;
+  *"api"*"example/project/contents/hive.conf"*) exit 0;;
+  *"api"*"contents/hive.conf"*"--silent"*) exit 1;;
+  *"api"*"contents/hive.conf"*) echo "gh: Not Found (HTTP 404)"; exit 1;;
+esac
+exit 0
+STUB
+chmod +x "$T/bin/gh"
+sc=$( HIVE_STUDIO_CACHE=$T/studio2 STUDIO_REPO=example/studio bash "$AG/hive-stack.sh" ready 2>/dev/null )
+check "hive-stack.sh ready: one line per stacked repo with its count" "$(printf '%s\n' "$sc" | tr '\n' ';')" "example/project 1;example/other 2;"
+sc=$( GH_FAIL=1 HIVE_STUDIO_CACHE=$T/studio2 STUDIO_REPO=example/studio bash "$AG/hive-stack.sh" ready 2>/dev/null )
+check "hive-stack.sh ready: an unreadable repo is '?', not 0" "$(printf '%s\n' "$sc" | tr '\n' ';')" "example/project 1;example/other ?;"
+cp "$T/bin/gh.real" "$T/bin/gh"
+# the beacon carries why= for UNKNOWN (and no why= otherwise)
+rm -f "$S"/pace-*.csv "$S"/.usage-last-sent "$S"/.pace-window "$S/msg-inbox.log"; : > "$S/curl.log"
+snap 0 0 $W7 $((3 * H))
+bash "$AG/hive-beacon.sh"
+check "stale snapshot beacon: pace=UNKNOWN why=stale-3h" "$(grep -c 'USAGE .* pace=UNKNOWN why=stale-3h' "$S/curl.log")" 1
+rm -f "$S"/.usage-last-sent; : > "$S/curl.log"; snap 0 0 $W7; touch "$SNAP"
+bash "$AG/hive-beacon.sh"
+check "fresh snapshot beacon: no why=" "$(grep -c 'why=' "$S/curl.log")" 0
+check "hive_beacon parses pace=UNKNOWN" "$(. "$AG/hive-env.sh"; echo "x|bob|USAGE|1% 2% $far r5=$far agents=0 at=$(iso $now) pace=UNKNOWN why=missing" > "$S/msg-inbox.log"; HIVE_INBOX=$S/msg-inbox.log; hive_beacon bob; echo "$b_pace")" "UNKNOWN"
+# beacon fork budget (#338): the new code adds no process to a tick (parameter expansion only); the pace library does not call stat for the ready count
+check "ready_cached spawns no stat" "$(grep -c 'hive_mtime' <(sed -n '/^ready_cached()/,/^}/p' "$PACE"))" 0
+
 # 15 zero tokens: nothing in hive-pace.sh can invoke claude, statically or at run time
 code=$(grep -v '^[[:space:]]*#' "$PACE")
 check "no claude command in hive-pace.sh" "$(printf '%s\n' "$code" | grep -Ec '(^|[;&|(`]|\$\()[[:space:]]*(claude|claude\.exe|npx|node)([[:space:]]|$)|claude -p|--print|anthropic|api\.anthropic')" 0
 : > "$T/claude-calls.log"; export HIVE_NOW=$now; snap 34 10800 $W7
-for c in state target explain max "log 1 2" tune lastwin report; do bash "$PACE" $c >/dev/null 2>&1; done
+for c in state target explain max floor "need 0" "log 1 2" tune lastwin report; do bash "$PACE" $c >/dev/null 2>&1; done
 check "no claude shim call at run time" "$(wc -l < "$T/claude-calls.log" | tr -d ' ')" 0
 check "no network call from hive-pace.sh" "$(grep -Ec 'curl|wget|gh ' <<<"$code")" 0
 

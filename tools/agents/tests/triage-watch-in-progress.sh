@@ -5,6 +5,8 @@
 . "$(dirname "$0")/lib.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/hive-triage-test.XXXXXX") || exit 1; trap 'rm -rf "$T"' EXIT
 hive_fixture "$T" || exit 1
+export HIVE_ACCOUNT=alice HIVE_STATE_DIR=$T/state; mkdir -p "$T/state"
+. "$AG/hive-env.sh" || exit 1   # hive_pr_tickets and hive_ticket_in_progress live here
 . "$AG/hive-triage-watch.sh" --functions || exit 1
 ROOT=$T/repo; git init -q "$ROOT"
 git -C "$ROOT" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init

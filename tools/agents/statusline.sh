@@ -2,11 +2,11 @@
 # Claude Code statusLine command. Put HIVE_ACCOUNT=<handle> in the command (see docs/agents/hive-debrief.md).
 # Line 1: <model> · 5h N% (r <time>) / T% pace (hive-pace.sh target; omitted without a window) · 7d N% (r <day time>) · AT·on pace|AT·ahead|AT·behind|AT·burn|MT
 # Lines 2+: cached by hive-status-refresh.sh (agents/ready/PRs/last merge/triagemaster, then one line per running agent).
-# Also saves the statusline JSON ($HIVE_STATE/usage-snapshot.json) and keeps this account's USAGE beacon (private channel)
+# Also saves the statusline JSON ($HIVE_ACCT_STATE/usage-snapshot.json) and keeps this account's USAGE beacon (private channel)
 # current. Line 1 ends with "msg:quota til HH:MM" while the channel is blocked by ntfy's daily quota. Windows: run it from Git Bash (tools/agents/windows/README.md).
 in=$(cat)
 . "$(dirname "$0")/hive-env.sh" || exit 1
-printf '%s' "$in" > "$HIVE_STATE/usage-snapshot.json"
+printf '%s' "$in" > "$HIVE_ACCT_STATE/usage-snapshot.json"
 fmt() { [ -n "$1" ] && [ "$1" != null ] && hive_fmt "$1" "$2" | sed 's/AM$/a/;s/PM$/p/;s/:00\([ap]\)/\1/'; }
 r5=$(echo "$in" | jq -r '.rate_limits.five_hour.resets_at // empty'); r7=$(echo "$in" | jq -r '.rate_limits.seven_day.resets_at // empty')
 pc=$(bash "$HIVE_DIR/hive-pace.sh" target 2>/dev/null); [ -n "$pc" ] && pc=" / ${pc}% pace"

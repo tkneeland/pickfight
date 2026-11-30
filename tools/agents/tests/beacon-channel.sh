@@ -1,5 +1,5 @@
 #!/bin/bash
-# Offline tests for the channel-only usage beacon: hive_beacon, hive-succession.sh (+ --post TM) and
+# Offline tests for the channel-only usage beacon: hive_beacon, hive-succession.sh (+ --post TM, ticks and the hub verdict, #185) and
 # hive-reserve.sh --dry read USAGE lines from msg-inbox.log, and backfill an empty inbox from the ntfy poll.
 # Scratch HIVE_STATE_DIR, stub curl and gh first on PATH (gh logs and fails on any issues/432 call), a scratch git repo
 # with a local origin. No network. macOS, Linux and Git Bash.   bash tools/agents/tests/beacon-channel.sh
@@ -20,14 +20,23 @@ cat > "$T/bin/gh" <<'STUB'
 echo "gh $*" >> "$HIVE_TEST_LOG"
 case "$*" in *432*) exit 1;; "issue list"*|"pr list"*|"api --paginate repos/"*"/issues?"*) echo '[]';; *) exit 1;; esac
 STUB
-chmod +x "$T/bin/curl" "$T/bin/gh"
+# A date shim freezes the clock: `date +%s` / `date -u +%s` answer HIVE_NOW (every script that reads the time through `date`, hive-succession.sh
+# included), anything else goes to the real date. Without it the ages here ran on real time, so a test slowed by load (a 2 min run) moved
+# every "N minutes silent" case toward its threshold (issue #188). Nothing in this file sleeps.
+REAL_DATE=$(command -v date)
+cat > "$T/bin/date" <<STUB
+#!/bin/bash
+case "\$*" in "+%s"|"-u +%s") [ -n "\${HIVE_NOW:-}" ] && { echo "\$HIVE_NOW"; exit 0;};; esac
+exec $REAL_DATE "\$@"
+STUB
+chmod +x "$T/bin/curl" "$T/bin/gh" "$T/bin/date"
 git init -q --bare "$T/origin.git"; git init -q "$T/repo"
 git -C "$T/repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
 git -C "$T/repo" branch -M main; git -C "$T/repo" remote add origin "$T/origin.git"; git -C "$T/repo" push -q origin main
 export PATH="$T/bin:$PATH" HIVE_STATE_DIR=$T/state REPO_PATH=$T/repo HIVE_TEST_LOG=$T/calls.log HIVE_TEST_NTFY=$T/ntfy.json
 HIVE_ACCOUNT=alice . "$AG/hive-env.sh" || exit 1
 echo "HIVE_MSG_TOPIC=hive-testtopic" > "$T/state/msg.conf"
-now=$(date +%s); iso() { TZ=UTC hive_epoch_fmt "$1" +%Y-%m-%dT%H:%M:%SZ; }
+now=$($REAL_DATE +%s); export HIVE_NOW=$now; iso() { TZ=UTC hive_epoch_fmt "$1" +%Y-%m-%dT%H:%M:%SZ; }
 far=$(iso $((now + 4 * 86400))); soon=$(iso $((now + 3600)))   # weekly resets: outside / inside the 24h grace window
 INBOX=$T/state/msg-inbox.log
 usage() { echo "$1|$2|USAGE|$3% $4% $5 r5=${6:-$soon} agents=1"; }   # usage <epoch> <handle> <5h> <7d> <7d reset> [5h reset]
@@ -56,9 +65,10 @@ check "rank 2 at 85%" "$(tm dave)" carol
 # 5 rank 1 stale: offline, so the next viable account holds the role
 { usage $stale alice 10 20 "$far"; usage $fresh bob 10 20 "$far"; } > "$INBOX"
 check "rank 1 stale" "$(tm dave)" bob
-# 6 at= (snapshot time) wins over the message time: a fresh message carrying a 7h-old snapshot is stale
+# 6 issue #185: heard is the message's channel time (what the hub sees too), not at=: a fresh message carrying a 7h-old
+# snapshot still proves the machine is up
 { usage $fresh alice 10 95 "$far"; echo "$fresh|bob|USAGE|10% 20% $far r5=$soon agents=0 at=$(iso $stale)"; usage $fresh carol 5 10 "$far"; } > "$INBOX"
-check "at= stale" "$(tm dave)" carol
+check "at= stale, message fresh" "$(tm dave)" bob
 # 7 own numbers come from the usage snapshot, not the inbox (the listener skips our own messages)
 echo "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":10,\"resets_at\":$((now + 3600))},\"seven_day\":{\"used_percentage\":100,\"resets_at\":$((now + 3600))}}}" > "$T/state/usage-snapshot.json"
 usage $fresh bob 10 20 "$far" > "$INBOX"
@@ -85,9 +95,11 @@ check "post holder" "$(tm bob --post)" carol
 check "not the holder: no post" "$(tm carol --post)" bob
 check "no TM from a non-holder" "$(grep -c TM "$HIVE_TEST_LOG")" 0
 echo "{\"rate_limits\":{\"five_hour\":{\"used_percentage\":5,\"resets_at\":$((now + 3600))},\"seven_day\":{\"used_percentage\":20,\"resets_at\":$((now + 4 * 86400))}}}" > "$T/state/usage-snapshot.json"
-usage $fresh alice 10 95 "$far" > "$INBOX"
-rm -f "$T/state/triagemaster"; HIVE_ACCOUNT=bob bash "$AG/hive-succession.sh" --post >/dev/null
-check "TM sent" "$(grep -c "bob TM bob until " "$HIVE_TEST_LOG")" 1
+usage $fresh alice 10 95 "$far" > "$INBOX"; echo "$now" > "$T/state/.msg-last-sent"   # bob was heard: it sent a message
+echo alice > "$T/state/triagemaster"; HIVE_ACCOUNT=bob bash "$AG/hive-succession.sh" --post >/dev/null
+check "TM sent, naming the previous holder (#185)" "$(grep -c "bob TM bob until .* (from alice)" "$HIVE_TEST_LOG")" 1
+: > "$HIVE_TEST_LOG"; HIVE_ACCOUNT=bob bash "$AG/hive-succession.sh" --post >/dev/null
+check "no second TM while the holder is unchanged" "$(grep -c "bob TM" "$HIVE_TEST_LOG")" 0
 # 10 hive-reserve.sh --dry decides from the same inbox lines (as the reserve account dave)
 reserve() { HIVE_ACCOUNT=dave bash "$AG/hive-reserve.sh" --dry | sed 's/ *| needed=\([01]\).*/ needed=\1/'; }
 { usage $fresh alice 10 50 "$far"; usage $fresh bob 10 20 "$far"; usage $fresh carol 5 10 "$far"; } > "$INBOX"
@@ -121,4 +133,49 @@ check "B2 merged" "$(wc -l < "$INBOX" | tr -d ' ')" 6
 HIVE_ACCOUNT=alice bash "$AG/hive-status-refresh.sh"
 check "status peers" "$(sed -n 2p "$T/state/status-cache.txt")" "peers bob 5h 12% 7d 34% · carol 5h 5% 7d 10% (7h old) · dave ?"
 check "no #432 call" "$(grep -c 432 "$HIVE_TEST_LOG")" 0
+# 13 issues #129/#185: the role follows the TM loop's ticks (hive-tm-tick.sh -> hub -> peer-ticks.txt, in this machine's clock;
+# no ntfy). A holder whose newest tick is 30 min old loses it though its beacon is fresh; the role returns on its first tick back.
+PT=$T/state/peer-ticks.txt
+{ usage $fresh alice 10 50 "$far"; usage $fresh bob 10 20 "$far"; usage $fresh carol 5 10 "$far"; } > "$INBOX"
+rm -f "$PT" "$T/state/hub-tm.txt"
+check "no ticks anywhere (an older hive): first heard" "$(tm dave)" alice
+printf '# hub 1 shift 0\nalice %s\nbob %s\ncarol %s\n' $((now - 120)) $((now - 60)) $((now - 60)) > "$PT"
+check "ticking: keeps the role" "$(tm dave)" alice
+printf 'alice %s\nbob %s\ncarol %s\n' $((now - 1900)) $((now - 60)) $((now - 60)) > "$PT"
+check "alice's loop silent 31 min: role passes down" "$(tm dave)" bob
+printf 'alice %s\nbob %s\ncarol %s\n' $((now - 1500)) $((now - 60)) $((now - 60)) > "$PT"
+check "alice silent 25 min: keeps the role" "$(tm dave)" alice
+printf 'Alice %s\nbob %s\ncarol %s\n' $((now - 1900)) $((now - 1900)) $((now - 60)) > "$PT"
+check "case-insensitive, down the queue" "$(tm dave)" carol
+printf 'alice %s\nbob %s\n' $((now - 1900)) $((now - 60)) > "$PT"
+check "no line for carol: bob holds the lease" "$(tm dave)" bob
+printf 'alice %s\nbob %s\n' $((now - 1900)) $((now - 60)) > "$PT"; touch -t 202001010000 "$PT"
+check "relay file stale: the ticks it holds still age the same" "$(tm dave)" bob
+printf 'alice %s\nbob %s\ncarol %s\n' $((now - 5)) $((now - 60)) $((now - 60)) > "$PT"
+check "alice ticks again: role returns" "$(tm dave)" alice
+{ usage $fresh alice 10 95 "$far"; usage $fresh bob 10 20 "$far"; usage $fresh carol 5 10 "$far"; } > "$INBOX"
+check "alice ticking but out of usage: still passes down" "$(tm dave)" bob
+# a channel TICK (the fallback while the hub relay is down) counts like a relayed one
+rm -f "$PT"; { usage $fresh alice 10 50 "$far"; usage $fresh bob 10 20 "$far"; echo "$((now - 60))|bob|TICK|ok"; } > "$INBOX"
+check "channel TICK holds a lease" "$(tm dave)" bob
+# the hub's verdict (hub-tm.txt) is adopted while fresh: the hub and every machine name the same holder
+printf 'alice %s\nbob %s\ncarol %s\n' $((now - 60)) $((now - 60)) $((now - 60)) > "$PT"
+echo carol > "$T/state/hub-tm.txt"
+check "hub verdict adopted" "$(tm dave)" carol
+check "verdict source recorded" "$(cut -d' ' -f1 "$T/state/.tm-verdict")" hub
+echo zed > "$T/state/hub-tm.txt"
+check "hub verdict naming no account here: local rule" "$(tm dave)" alice
+echo carol > "$T/state/hub-tm.txt"; touch -t 202001010000 "$T/state/hub-tm.txt"
+check "stale hub verdict: local rule" "$(tm dave)" alice
+check "local source recorded" "$(cut -d' ' -f1-2 "$T/state/.tm-verdict")" "local leased"
+rm -f "$T/state/hub-tm.txt"
+# partition (no fresh relay, no channel): no new decision, but a holder that is this account steps down to a successor it can
+# still see leased (a machine waking from sleep never resumes on its pre-sleep verdict)
+mv "$T/state/msg.conf" "$T/conf.bak"; rm -f "$INBOX"
+printf 'alice %s\nbob %s\n' $((now - 9000)) $((now - 60)) > "$PT"; touch -t 202001010000 "$PT"
+echo carol > "$T/state/triagemaster"
+check "partition: this account steps down" "$(HIVE_ACCOUNT=carol bash "$AG/hive-succession.sh")" bob
+echo carol > "$T/state/triagemaster"
+check "partition: a peer's view keeps the holder" "$(HIVE_ACCOUNT=dave bash "$AG/hive-succession.sh")" carol
+mv "$T/conf.bak" "$T/state/msg.conf"; rm -f "$PT"
 echo "beacon-channel: $pass passed, $fail failed"; [ "$fail" = 0 ]

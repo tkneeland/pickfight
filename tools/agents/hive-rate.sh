@@ -1,7 +1,7 @@
 # Source me (bash): sets HIVE_RATE / HIVE_WEEK for PR bodies, from the 5h window's % used and elapsed time in that window.
 # Falls back to the "unavailable" strings, silently, when the snapshot is missing, empty ({}), unreadable or out of range.
 . "$(dirname "${BASH_SOURCE[0]:-$0}")/hive-env.sh" || return 1
-S=$HIVE_STATE/usage-snapshot.json; n=$(date +%s)
+S=$HIVE_ACCT_STATE/usage-snapshot.json; n=$(date +%s)
 p=$(jq -r '.rate_limits.five_hour.used_percentage | numbers' "$S" 2>/dev/null)
 r=$(jq -r '.rate_limits.five_hour.resets_at | if type == "string" then . else numbers end' "$S" 2>/dev/null)
 case $r in *[!0-9.]*) r=$(hive_iso_to_epoch "$r");; esac   # an ISO string instead of epoch seconds

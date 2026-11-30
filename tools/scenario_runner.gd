@@ -53876,7 +53876,15 @@ func _scenario_doc_paths_point_at_real_files_803() -> Array[String]:
 	# 41 docs when this was written: an empty listing must not pass vacuously.
 	if files.size() < 20:
 		failures.append("only %d docs found to check; the doc listing came back empty?" % files.size())
+	# Installed claude-hive docs (listed in tools/agents/MANIFEST) name files in
+	# the claude-hive repo, and must not be edited here: skip them.
+	var hive_docs: PackedStringArray = []
+	for line: String in FileAccess.get_file_as_string("res://tools/agents/MANIFEST").split("\n"):
+		if not line.begins_with("#") and line.contains(" "):
+			hive_docs.append(line.split(" ", false)[-1].strip_edges())
 	for path: String in files:
+		if hive_docs.has(path.trim_prefix("res://")):
+			continue
 		failures.append_array(_doc_missing_paths_803(path.trim_prefix("res://"), FileAccess.get_file_as_string(path)))
 	_scenario_completed = true
 	return failures

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Offline test for the project priority stack (hive.md rule 28, hive-stack.sh): the studio's hive/projects.conf cached in
-# HIVE_STUDIO_CACHE; `next` walks the repos ranked above this game (a hive game: only tickets assigned to this account; a
-# repo with no hive.conf, the hive's own: unassigned and unclaimed ones too; p1 before p2 before unlabelled, then oldest);
+# HIVE_STUDIO_CACHE; `next` weighs every stacked repo, this game included (a hive game: only tickets assigned to this
+# account; a repo with no hive.conf, the hive's own: unassigned and unclaimed ones too): priority first (critical, high, medium,
+# low; unlabelled counts as medium), then stack rank, then oldest (#131), and exits 1 when the winner is in this game;
 # `claim` refuses a ticket someone else has; `triage` and `review` run only on the (studio-wide) triagemaster and cover
 # every stacked repo. Stub gh, no network.
 #   bash tools/agents/tests/stack.sh
@@ -56,24 +57,41 @@ check "no stack: list is this game" "$(stk list)" "example/project"
 printf '# header\nexample/hive\r\n example/game2 # comment\nexample/project\nexample/hive\n' > "$T/studio/projects.conf"
 check "list: order, comments, CRLF, repeats" "$(stk list | tr '\n' ' ')" "example/hive example/game2 example/project "
 
-# --- next: the hive's own repo first; unassigned counts there, p1 before p2, then oldest
-echo "[$(iss 7 ready-for-agent,p2 - "old p2"),$(iss 9 ready-for-agent,p1 - "newer p1"),$(iss 3 needs-triage - "untriaged"),$(iss 4 ready-for-agent,p1 bob "bob's")]" > "$T/gh/example__hive.json"
-echo "[$(iss 20 ready-for-agent,p1 - "game2 unassigned"),$(iss 21 ready-for-agent,p2 alice "game2 mine")]" > "$T/gh/example__game2.json"
-check "next: hive repo, p1 first, others' skipped" "$(stk next)" "example/hive 9 newer p1"
+# --- next: the hive's own repo first; unassigned counts there, high before medium, then oldest
+echo "[$(iss 7 ready-for-agent,medium - "old medium"),$(iss 9 ready-for-agent,high - "newer high"),$(iss 3 needs-triage - "untriaged"),$(iss 4 ready-for-agent,high bob "bob's")]" > "$T/gh/example__hive.json"
+echo "[$(iss 20 ready-for-agent,high - "game2 unassigned"),$(iss 21 ready-for-agent,medium alice "game2 mine")]" > "$T/gh/example__game2.json"
+check "next: hive repo, high first, others' skipped" "$(stk next)" "example/hive 9 newer high"
 echo '[{"body":"[CLAIM] carol","user":{"login":"carol"},"created_at":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'"}]' > "$T/gh/example__hive.9.comments.json"
-check "next: a fresh claim by someone else is skipped" "$(stk next)" "example/hive 7 old p2"
+check "next: a fresh claim by someone else is skipped" "$(stk next)" "example/hive 7 old medium"
 echo '[{"body":"[CLAIM] carol","user":{"login":"carol"},"created_at":"2020-01-01T00:00:00Z"}]' > "$T/gh/example__hive.9.comments.json"
-check "next: a stale claim is not" "$(stk next)" "example/hive 9 newer p1"
+check "next: a stale claim is not" "$(stk next)" "example/hive 9 newer high"
 echo '[]' > "$T/gh/example__hive.json"
 check "next: a hive game counts only tickets assigned to me" "$(stk next)" "example/game2 21 game2 mine"
 echo '[]' > "$T/gh/example__game2.json"
 check "next: nothing above: exit 1" "$(stk next; echo "exit $?")" "exit 1"
-echo "[$(iss 30 ready-for-agent - "below me")]" > "$T/gh/example__other.json"
-printf 'example/project\nexample/other\n' > "$T/studio/projects.conf"
-check "next: never looks below this game" "$(stk next; echo "exit $?")" "exit 1"
+# --- priority first, stack rank second (#131)
+printf 'example/hive\nexample/game2\nexample/project\nexample/other\n' > "$T/studio/projects.conf"
+echo "[$(iss 7 ready-for-agent,medium - "hive medium")]" > "$T/gh/example__hive.json"
+echo "[$(iss 21 ready-for-agent,high alice "game2 high")]" > "$T/gh/example__game2.json"
+check "next: a high lower in the stack beats a medium in the hive" "$(stk next)" "example/game2 21 game2 high"
+echo "[$(iss 21 ready-for-agent,medium alice "game2 medium")]" > "$T/gh/example__game2.json"
+check "next: equal priority: the higher-ranked repo" "$(stk next)" "example/hive 7 hive medium"
+echo "[$(iss 50 ready-for-agent,high alice "my game high")]" > "$T/gh/example__project.json"
+check "next: this game's high beats the hive's medium: exit 1" "$(stk next; echo "exit $?")" "exit 1"
+echo "[$(iss 50 ready-for-agent,medium alice "my game medium")]" > "$T/gh/example__project.json"
+check "next: this game's medium loses to a hive medium ranked above" "$(stk next)" "example/hive 7 hive medium"
+echo '[]' > "$T/gh/example__hive.json"; echo '[]' > "$T/gh/example__game2.json"
+echo "[$(iss 30 ready-for-agent,medium - "below me medium")]" > "$T/gh/example__other.json"
+check "next: a tie with a repo below: this game wins, exit 1" "$(stk next; echo "exit $?")" "exit 1"
+echo "[$(iss 30 ready-for-agent,high - "below me high")]" > "$T/gh/example__other.json"
+check "next: a high below this game beats its medium" "$(stk next)" "example/other 30 below me high"
+echo "[$(iss 50 ready-for-agent,high bob "bob's game high")]" > "$T/gh/example__project.json"
+check "next: this game's tickets for others don't count" "$(stk next)" "example/other 30 below me high"
+echo '[]' > "$T/gh/example__project.json"; echo '[]' > "$T/gh/example__other.json"
+check "next: nothing anywhere: exit 1" "$(stk next; echo "exit $?")" "exit 1"
 
 # --- claim
-echo "[$(iss 9 ready-for-agent,p1 - "free"),$(iss 4 ready-for-agent bob "taken")]" > "$T/gh/example__hive.json"
+echo "[$(iss 9 ready-for-agent,high - "free"),$(iss 4 ready-for-agent bob "taken")]" > "$T/gh/example__hive.json"
 echo '[]' > "$T/gh/example__hive.9.comments.json"
 check "claim: free" "$(stk claim example/hive 9)" "claimed example/hive#9"
 check "claim: assigns and comments" "$(grep -c -e 'issue edit 9 -R example/hive --add-assignee alice' -e 'issue comment 9 -R example/hive --body \[CLAIM\] alice' "$T/gh/writes.log")" 2
@@ -105,6 +123,27 @@ check "review: nothing waiting: exit 1" "$(stk review; echo "exit $?")" "exit 1"
 rm -f "$T/studio/projects.conf"
 echo '[{"number":61,"title":"solo","isDraft":false,"labels":[]}]' > "$T/gh/example__project.prs.json"
 check "review: no stack: this game only" "$(stk review)" "example/project 61 solo"
+
+# --- priority labels (#132): critical first, old p1/p2/p3 read as high/medium/low, unlabelled counts as medium
+printf 'example/hive\nexample/game2\nexample/project\nexample/other\n' > "$T/studio/projects.conf"
+echo '[]' > "$T/gh/example__project.json"; echo '[]' > "$T/gh/example__other.json"
+echo "[$(iss 7 ready-for-agent,high - "hive high")]" > "$T/gh/example__hive.json"
+echo "[$(iss 21 ready-for-agent,critical alice "game2 critical")]" > "$T/gh/example__game2.json"
+check "next: critical beats high in a higher-ranked repo" "$(stk next)" "example/game2 21 game2 critical"
+echo "[$(iss 21 ready-for-agent,p1 alice "game2 old p1")]" > "$T/gh/example__game2.json"
+check "next: old p1 ties with high: the higher-ranked repo" "$(stk next)" "example/hive 7 hive high"
+echo "[$(iss 7 ready-for-agent,p2 - "hive old p2")]" > "$T/gh/example__hive.json"
+check "next: old p1 beats old p2" "$(stk next)" "example/game2 21 game2 old p1"
+echo "[$(iss 7 ready-for-agent,p3 - "hive old p3")]" > "$T/gh/example__hive.json"
+echo "[$(iss 21 ready-for-agent alice "game2 unlabelled")]" > "$T/gh/example__game2.json"
+check "next: unlabelled counts as medium, beats low and p3" "$(stk next)" "example/game2 21 game2 unlabelled"
+echo "[$(iss 7 ready-for-agent,medium - "hive medium")]" > "$T/gh/example__hive.json"
+check "next: unlabelled ties with medium: the higher-ranked repo" "$(stk next)" "example/hive 7 hive medium"
+echo "[$(iss 7 ready-for-agent,p3,high - "hive both")]" > "$T/gh/example__hive.json"
+echo "[$(iss 21 ready-for-agent,low alice "game2 low")]" > "$T/gh/example__game2.json"
+check "next: a ticket with old and new labels takes the better one" "$(stk next)" "example/hive 7 hive both"
+echo '[]' > "$T/gh/example__hive.json"; echo '[]' > "$T/gh/example__game2.json"
+rm -f "$T/studio/projects.conf"
 
 echo "stack: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

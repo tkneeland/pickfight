@@ -31,7 +31,7 @@ bash "$AG/hive-msg.sh" send CLAIM 5 2>"$T/err.txt"; rc=$?; [ "$rc" != 0 ]; ok "s
 bash "$AG/hive-msg.sh" claim 5 2>"$T/err.txt"; rc=$?; [ "$rc" != 0 ] && refused && nocalls; ok "claim 5 refused, no call" $?
 (. "$AG/hive-env.sh"; GRILL_DOC=docs/grill-decisions.md; hive_mark_review o/r 1 passed) 2>"$T/err.txt"; rc=$?; [ "$rc" != 0 ] && refused && ! grep -q 'pr edit' "$T/calls.log"; ok "hive_mark_review refused, no label edit" $?
 pace >/dev/null; rc=$?; [ "$rc" != 0 ] && refused; ok "pace start refused" $?
-out=$(bash "$AG/hive-pace.sh" 2>&1); case $out in AHEAD|ON_PACE|BEHIND) ok "bare pace stays open" 0;; *) ok "bare pace stays open ($out)" 1;; esac
+out=$(bash "$AG/hive-pace.sh" 2>&1); case $out in AHEAD|ON_PACE|BEHIND|UNKNOWN) ok "bare pace stays open" 0;; *) ok "bare pace stays open ($out)" 1;; esac
 # grill-log PR: allowed only for that exact file (GRILL_DOC) by this account (stub gh answers `pr view` from GRILL_PR)
 printf '#!/bin/bash\necho "gh $*" >> "$HIVE_TEST_LOG"\ncase "$*" in "pr view"*) echo "$GRILL_PR";; esac\nexit 0\n' > "$T/bin/gh"
 grill() { : > "$T/calls.log"; (. "$AG/hive-env.sh"; GRILL_DOC=docs/grill-decisions.md; hive_mark_review o/r 1 passed) 2>"$T/err.txt"; }
@@ -46,7 +46,7 @@ export HIVE_SESSION=always-on; : > "$T/calls.log"
 out=$(join); case $out in *"CONTROL PANEL"*) ok "no banner when always-on" 1;; *) ok "no banner when always-on" 0;; esac
 bash "$AG/hive-msg.sh" send CLAIM 5 >/dev/null 2>&1; grep -q '^curl' "$T/calls.log"; ok "always-on: CLAIM reaches curl" $?
 : > "$T/calls.log"; (. "$AG/hive-env.sh"; hive_mark_review o/r 1 passed) 2>/dev/null; grep -q 'pr edit' "$T/calls.log"; ok "always-on: mark-review calls gh" $?
-out=$(pace); case $out in AHEAD|ON_PACE|BEHIND) ok "always-on: pace start prints a state" 0;; *) ok "always-on: pace start ($out)" 1;; esac
+out=$(pace); case $out in AHEAD|ON_PACE|BEHIND|UNKNOWN) ok "always-on: pace start prints a state" 0;; *) ok "always-on: pace start ($out)" 1;; esac
 unset HIVE_SESSION
 
 # --- not a control panel: no file, dead pid, recycled pid, garbage
@@ -55,7 +55,7 @@ allowed() {  # $1 label
   case $out in *"CONTROL PANEL"*) ok "$1: no banner" 1;; *) ok "$1: no banner" 0;; esac
   bash "$AG/hive-msg.sh" send CLAIM 5 >/dev/null 2>&1; grep -q '^curl' "$T/calls.log"; ok "$1: CLAIM allowed" $?
   : > "$T/calls.log"; (. "$AG/hive-env.sh"; hive_mark_review o/r 1 passed) 2>/dev/null; grep -q 'pr edit' "$T/calls.log"; ok "$1: mark-review allowed" $?
-  out=$(pace); case $out in AHEAD|ON_PACE|BEHIND) ok "$1: pace start allowed" 0;; *) ok "$1: pace start allowed" 1;; esac
+  out=$(pace); case $out in AHEAD|ON_PACE|BEHIND|UNKNOWN) ok "$1: pace start allowed" 0;; *) ok "$1: pace start allowed" 1;; esac
 }
 rm -f "$T/state/keepalive.pid"; allowed "no pid file"
 echo 99999999 > "$T/state/keepalive.pid"; allowed "dead pid"
