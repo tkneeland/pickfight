@@ -29,7 +29,9 @@ if [ -z "${HIVE_JOIN_INNER:-}" ]; then
     snap=" "; if [ -e /proc/self/ppid ]; then for c in /proc/[0-9]*; do p=; read -r p 2>/dev/null < "$c/ppid"; snap="$snap${c#/proc/}:${p//[$'\r ']/} "; done; fi
     keepl=" "; if [ -e "$out.keep" ]; then while read -r k || [ -n "$k" ]; do keepl="$keepl${k%$'\r'} "; done < "$out.keep" 2>/dev/null; fi
     kill_list=""
+    cn=0   # pids collected: caps the recursion (#176; bash 3.2 has no FUNCNEST, a 100+ deep chain overflowed the stack)
     collect() { local e k; case $keepl in *" $1 "*) return 0;; esac
+      [ "$cn" -lt 200 ] || return 0; cn=$((cn + 1))
       kill_list="$kill_list $1"
       if [ -e /proc/self/ppid ]; then for e in $snap; do [ "${e#*:}" = "$1" ] && collect "${e%:*}"; done
       else for k in $(pgrep -P "$1" 2>/dev/null); do collect "$k"; done; fi; return 0; }

@@ -55,9 +55,9 @@ echo "$line" > "$INBOX"; hive_beacon bob
 check "T2 hive_beacon fields" "$b_p5 $b_used $b_at" "10 20 $(iso $now)"
 
 # --- helpers for T3+
-ISS_READY='[{"number":900,"labels":[{"name":"ready-for-agent"},{"name":"p2"}],"assignees":[{"login":"bob"}],"pull_request":null}]'
-ISS_P1=${ISS_READY//p2/p1}
-ISS_NONE='[{"number":901,"labels":[{"name":"p2"}],"assignees":[{"login":"bob"}],"pull_request":null}]'
+ISS_READY='[{"number":900,"labels":[{"name":"ready-for-agent"},{"name":"medium"}],"assignees":[{"login":"bob"}],"pull_request":null}]'
+ISS_P1=${ISS_READY//medium/high}
+ISS_NONE='[{"number":901,"labels":[{"name":"medium"}],"assignees":[{"login":"bob"}],"pull_request":null}]'
 reset_state() { rm -f "$T"/state/.dev-idle-*; : > "$INBOX"; echo '[]' > "$HIVE_TEST_PRS"; echo '[]' > "$HIVE_TEST_TL"; TEST_DN=day; }
 # beacon <5h> <7d> <7d reset> <claude_at age s> [usage age s] [r5]
 beacon() { echo "$((now - ${5:-300}))|bob|USAGE|$1% $2% $3 r5=${6:-$r5} agents=1 at=$(iso $((now - ${5:-300}))) claude_at=$(iso $((now - $4)))" >> "$INBOX"; }
@@ -97,10 +97,10 @@ reset_state; hello 120; beacon 10 20 "$far" 3000
 check "T5 no ready ticket" "$(run "$ISS_NONE")" ""
 check "T5 ticket has a PR" "$(run "$ISS_READY" "900")" ""
 check "T5 meta ticket" "$(META_TICKETS="900" run "$ISS_READY")" ""
-check "T5 conflict-risk held" "$(run "${ISS_READY//p2/conflict-risk}" "" 1)" ""
+check "T5 conflict-risk held" "$(run "${ISS_READY//medium/conflict-risk}" "" 1)" ""
 # --- T6: review-blocked PR
 reset_state; hello 120; beacon 10 20 "$far" 3000
-echo '[{"number":77,"labels":[{"name":"review-blocked"},{"name":"p2"}]}]' > "$HIVE_TEST_PRS"
+echo '[{"number":77,"labels":[{"name":"review-blocked"},{"name":"medium"}]}]' > "$HIVE_TEST_PRS"
 echo '[{"event":"labeled","label":{"name":"review-blocked"},"created_at":"2026-11-11T10:00:00Z"}]' > "$HIVE_TEST_TL"
 check "T6 blocked, no fix since" "$(run "$ISS_NONE")" "DEV_IDLE bob 50"
 reset_state; hello 120; beacon 10 20 "$far" 3000
@@ -109,10 +109,13 @@ echo '[{"event":"labeled","label":{"name":"review-blocked"},"created_at":"2026-1
 check "T6 fix pushed since" "$(run "$ISS_NONE")" ""
 echo '[{"event":"labeled","label":{"name":"review-blocked"},"created_at":"2026-11-11T10:00:00Z"},{"event":"head_ref_force_pushed","created_at":"2026-11-11T11:00:00Z"}]' > "$HIVE_TEST_TL"
 check "T6 force-push since" "$(run "$ISS_NONE")" ""
-# --- T7: quiet hours only p1
+# --- T7: quiet hours only critical and high (the old p1 still counts as high, #132)
 reset_state; hello 120; beacon 10 20 "$far" 3000; TEST_DN=night
-check "T7 night p2" "$(run "$ISS_READY")" ""
-check "T7 night p1" "$(run "$ISS_P1")" "DEV_IDLE bob 50"
+check "T7 night medium" "$(run "$ISS_READY")" ""
+check "T7 night high" "$(run "$ISS_P1")" "DEV_IDLE bob 50"
+reset_state; hello 120; beacon 10 20 "$far" 3000; TEST_DN=night; check "T7 night critical" "$(run "${ISS_READY//medium/critical}")" "DEV_IDLE bob 50"
+reset_state; hello 120; beacon 10 20 "$far" 3000; TEST_DN=night; check "T7 night old p1" "$(run "${ISS_READY//medium/p1}")" "DEV_IDLE bob 50"
+reset_state; hello 120; beacon 10 20 "$far" 3000; TEST_DN=night; check "T7 night old p2" "$(run "${ISS_READY//medium/p2}")" ""
 # --- T8: negatives
 reset_state; hello 120; beacon 10 20 "$far" 1800
 check "T8 claude_at 30 min" "$(run "$ISS_READY")" ""

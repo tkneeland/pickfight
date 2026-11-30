@@ -1,12 +1,12 @@
 #!/bin/bash
 # Zero-token triage watcher. Polls the tracker every WATCH_INTERVAL (600) s and exits with one line only when something needs
 # Claude's judgement; Claude acts, then restarts it. Merging green PRs is hive-automerge.sh.
-#   UNTRIAGED <n...>   (triagemaster only) open issue missing a p1/p2/p3 label or an assignee
+#   UNTRIAGED <n...>   (triagemaster only) open issue missing a priority label (critical/high/medium/low, or the old p1/p2/p3) or an assignee
 #   MYTICKET <n>       ready-for-agent ticket assigned to this account, no open PR or branch on it, and no work package in progress
 #   FEATURES? PR <n>   (triagemaster only, needs FEATURE_DOC + FEATURE_PATHS) PR touches those paths without FEATURE_DOC (once per PR)
 #   PEER_BEACON <h>    a peer account's USAGE beacon (private channel, msg-inbox.log) became fresh (once)
 #   DEV_IDLE <account> <minutes>  (triagemaster only) a peer with live heartbeats has ready work (ready-for-agent ticket without a
-#                      PR, or a review-blocked PR with no fix since) and its USAGE claude_at is 45+ min old; in its quiet hours only p1;
+#                      PR, or a review-blocked PR with no fix since) and its USAGE claude_at is 45+ min old; in its quiet hours only critical and high;
 #                      never for an account at its 5h/weekly stop; once per 2 h, plus one wake at 120 min (docs/agents/hive.md rule 21)
 #   IDLE_SLOTS <n>/<target>  hourly: fewer active work packages than hive_worker_target (the max workers, 0 when the pace governor says
 #                      AHEAD or at the 5h or weekly stop). Ticket-maker not full: only if a ready ticket is startable
@@ -28,32 +28,21 @@
 # TRACKER=local: UNTRIAGED <ids> = in-scope needs-triage tickets, MYTICKET <id> = in-scope ready-for-agent ticket while no
 # work package is active. GitHub is not polled at all (no FEATURES?/DEV_IDLE/PEER_QUEUE_LOW lines).
 
-# Tickets the open PRs are working on, space-separated: Closes|Fixes|Resolves|Refs #N in a title or body (one PR may close
-# several tickets), or a head branch named for the ticket. $1 = gh pr list --json number,body,title,headRefName
-hive_pr_tickets() {
-  echo "$1" | jq -r '[.[] | ((((.title // "") + "\n" + (.body // "")) | scan("(?i)(?<![a-z])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)[:\\s]+#([0-9]+)") | .[0]),
-    ((.headRefName // "") | scan("issue-([0-9]+)-|(?:^|/)([0-9]+)-") | map(select(. != null))[0]))] | unique | join(" ")' 2>/dev/null
-}
-# hive_ticket_in_progress <n> <hive_pr_tickets output>: an open PR is on it, or a local or remote branch for it exists
-# (feat/issue-N-slug from workers, <type>/N-slug from the owner's main terminal). The MYTICKET filter and IDLE_SLOTS count use it.
-hive_ticket_in_progress() {
-  case " $2 " in *" $1 "*) return 0;; esac
-  git -C "$ROOT" branch -a --list "*issue-$1-*" "*/$1-*" | grep -q .
-}
+# hive_pr_tickets and hive_ticket_in_progress live in hive-env.sh (shared with hive-tm-state.sh).
 # hive_dev_throttled (an account at its 5h or weekly stop) lives in hive-env.sh, shared with hive_viable (succession).
 # hive_dev_waiting <handle> <issues> <pr_tickets> <cr_busy>: 0 when work waits on the handle (hive.md rule 21): a ready-for-agent
-# ticket with no open PR, or a review-blocked PR of theirs with no commit pushed since the block. In the handle's quiet hours only p1.
+# ticket with no open PR, or a review-blocked PR of theirs with no commit pushed since the block. In the handle's quiet hours only critical and high.
 hive_dev_waiting() {
   local h=$1 quiet=0 n cr p
   hive_quiet "$h" && quiet=1
-  for n in $(echo "$2" | jq -r --arg h "$h" --argjson ni "$quiet" '.[] | select(.pull_request==null) | select(any(.assignees[]; .login==$h)) | select(any(.labels[]; .name=="ready-for-agent")) | select($ni==0 or any(.labels[]; .name=="p1")) | "\(.number)|\(any(.labels[]; .name=="conflict-risk"))"'); do
+  for n in $(echo "$2" | jq -r --arg h "$h" --argjson ni "$quiet" '.[] | select(.pull_request==null) | select(any(.assignees[]; .login==$h)) | select(any(.labels[]; .name=="ready-for-agent")) | select($ni==0 or any(.labels[]; .name=="critical" or .name=="high" or .name=="p1")) | "\(.number)|\(any(.labels[]; .name=="conflict-risk"))"'); do
     cr=${n#*|}; n=${n%%|*}
     case " ${META_TICKETS:-} " in *" $n "*) continue;; esac
     case " $3 " in *" $n "*) continue;; esac
     [ "$cr" = true ] && [ "$4" = 1 ] && continue
     return 0
   done
-  for p in $(gh pr list --repo "$REPO" --state open -L 100 --author "$h" --label review-blocked --json number,labels 2>/dev/null | jq -r --argjson ni "$quiet" '.[] | select($ni==0 or any(.labels[]; .name=="p1")) | .number'); do
+  for p in $(gh pr list --repo "$REPO" --state open -L 100 --author "$h" --label review-blocked --json number,labels 2>/dev/null | jq -r --argjson ni "$quiet" '.[] | select($ni==0 or any(.labels[]; .name=="critical" or .name=="high" or .name=="p1")) | .number'); do
     gh api --paginate "repos/$REPO/issues/$p/timeline?per_page=100" 2>/dev/null | jq -s -e 'add // [] | (map(select(.event=="labeled" and .label.name=="review-blocked")) | last | .created_at) as $b | $b != null and ([.[] | select((.event=="committed" or .event=="head_ref_force_pushed") and ((.created_at // .committer.date // .author.date // "") > $b))] | length == 0)' >/dev/null 2>&1 && return 0
   done
   return 1
@@ -127,7 +116,7 @@ while true; do
   fi
   if [ -n "$issues" ]; then
     if hive_is_triagemaster; then
-      u=$(echo "$issues" | jq -r --arg skip "$SKIP_NUMS" '($skip|split(" ")|map(select(length>0)|tonumber)) as $s | .[] | select(.pull_request==null and (.number|IN($s[])|not)) | select(((.labels|map(.name)|map(test("^p[123]$"))|any)|not) or ((.assignees|length)==0)) | .number' | tr '\n' ' ')
+      u=$(hive_untriaged "$issues" "$SKIP_NUMS" | tr '\n' ' ')
       [ -n "${u// /}" ] && { echo "UNTRIAGED $u"; exit 0; }
     fi
     # rule 6: one conflict-risk ticket in flight across all devs; while one is in progress, the others wait (no MYTICKET)

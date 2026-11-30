@@ -16,22 +16,25 @@
 # #hive always reply). A notice restarts the 10 minute clock and names the new holder, so a taker that dies is failed
 # over in turn. Holder = the newest notice's "(now X)", else this machine's triagemaster file. Successor = the first
 # live account after the holder by SUCCESSION_RANK, wrapping to the lowest; with the hub's studio file, the next live
-# account after it in the studio queue (hive_queue: accounts switched out are never successors), wrapping to the top. Live = any channel message from it in
-# msg-inbox.log under HIVE_LIVE_SECS (default HIVE_PEER_LIVE_SECS, 5400); this account always counts as live.
-# Env (tests): HIVE_NOW epoch override, HIVE_FAILOVER_SECS (600), HIVE_LIVE_SECS (5400), HIVE_ACCOUNTS_DIR.
+# account after it in the studio queue (hive_queue: accounts switched out are never successors), wrapping to the top. Live = TM-eligible
+# by the shared rule (issue #185, hive.md "TM liveness"): heard (any channel message or tick) within HIVE_LIVE_SECS (default
+# TM_HEARD_SECS, 4500) and not at its 5h or weekly stop; this account always counts as live.
+# Env (tests): HIVE_NOW epoch override, HIVE_FAILOVER_SECS (600), HIVE_LIVE_SECS (4500), HIVE_ACCOUNTS_DIR.
 . "$(dirname "$0")/hive-env.sh" || exit 1
 . "$(dirname "$0")/hive-discord-env.sh"
 # off: no Discord, or no other machine to fail over to
 { [ "$DISCORD" = 1 ] && [ "$SINGLE_ACCOUNT" != 1 ] && [ -n "$HIVE_DISCORD_DEV" ]; } || { [ "${1:-}" = check ] && exit 1; echo "hive-failover: off (needs DISCORD=1, DISCORD_DEV_CHANNEL and several accounts)" >&2; exit 2; }
 now() { echo "${HIVE_NOW:-$(date -u +%s)}"; }
-SECS=${HIVE_FAILOVER_SECS:-600}; LIVE=${HIVE_LIVE_SECS:-$HIVE_PEER_LIVE_SECS}; ACC=${HIVE_ACCOUNTS_DIR:-$HIVE_DIR/accounts}
+SECS=${HIVE_FAILOVER_SECS:-600}; LIVE=${HIVE_LIVE_SECS:-$TM_HEARD_SECS}; ACC=${HIVE_ACCOUNTS_DIR:-}
 INBOX=$HIVE_STATE/msg-inbox.log; NOTICE='taking over from '
 # epoch seconds a Discord snowflake id was created (64-bit shell arithmetic; no jq numbers, they lose precision)
 snow() { echo $(( ( ($1 >> 22) + 1420070400000 ) / 1000 )); }
-rank_of() { sed -n 's/^SUCCESSION_RANK=\([0-9]*\).*/\1/p' "$ACC/$1.conf" 2>/dev/null | head -n 1; }
-live() {  # live <account>
+rank_of() { if [ -n "$ACC" ]; then sed -n 's/^SUCCESSION_RANK=\([0-9]*\).*/\1/p' "$ACC/$1.conf" 2>/dev/null | head -n 1; else hive_rank_of "$1"; fi; }
+live() {  # live <account>: TM-eligible by the shared rule (hive.md "TM liveness", #185): heard or ticked within the window, not at a stop
   [ "$1" = "$HIVE_ACCOUNT" ] && return 0
-  local h; h=$(hive_peer_heard "$1"); [ "$h" -gt 0 ] && [ $(( $(now) - h )) -lt "$LIVE" ]
+  hive_tm_stop "$1" && return 1
+  local h t; h=$(hive_tm_heard "$1"); t=$(hive_tm_tick_of "$1"); [ "${t:-0}" -gt "${h:-0}" ] && h=$t
+  [ "${h:-0}" -gt 0 ] && [ $(( $(now) - h )) -le "$LIVE" ]
 }
 successor() {  # successor <holder>: the next live account by rank after it (wraps), never the holder itself
   local hr h r order first="" seen=0
@@ -42,7 +45,7 @@ successor() {  # successor <holder>: the next live account by rank after it (wra
     return
   fi
   hr=$(rank_of "$1"); hr=${hr:-0}
-  order=$(for f in "$ACC"/*.conf; do h=$(basename "$f" .conf)
+  order=$(for h in $(if [ -n "$ACC" ]; then for f in "$ACC"/*.conf; do basename "$f" .conf; done; else hive_handles; fi); do
     case $h in (_*|example-*) continue;; esac
     r=$(rank_of "$h"); [ -n "$r" ] && echo "$r $h"; done | sort -n | awk '{print $2}')
   for h in $order; do [ "$h" = "$1" ] && continue

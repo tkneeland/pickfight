@@ -72,9 +72,18 @@ hive_kids() { local c
   if [ -e /proc/self/ppid ]; then for c in /proc/[0-9]*; do [ "$(tr -d '\r[:space:]' 2>/dev/null < "$c/ppid")" = "$1" ] && echo "${c#/proc/}"; done
   else pgrep -P "$1" 2>/dev/null; fi; return 0; }
 # hive_kill_tree <pid>: the pid and everything below it (a `sleep` under a trapped bash would otherwise outlive it)
-hive_kill_tree() { local k; [ -n "$1" ] || return 0
-  for k in $(hive_kids "$1"); do hive_kill_tree "$k"; done
+# Depth-capped (#176): bash 3.2 has no FUNCNEST, so a process chain 100+ deep recursed past the 8 MB stack and segfaulted. Below the
+# cap the walk is recursive; past it the subtree is killed iteratively (no recursion, no stack growth).
+HIVE_TREE_MAX_DEPTH=${HIVE_TREE_MAX_DEPTH:-40}
+hive_kill_tree() { local k d=${2:-0}; [ -n "$1" ] || return 0
+  if [ "$d" -ge "$HIVE_TREE_MAX_DEPTH" ]; then hive_kill_deep "$1"; return 0; fi
+  for k in $(hive_kids "$1"); do hive_kill_tree "$k" $((d + 1)); done
   kill "$1" 2>/dev/null; return 0; }
+hive_kill_deep() { local q i=0 k; q=("$1")   # breadth-first over an array, flat; stops at 5000 pids
+  while [ "$i" -lt "${#q[@]}" ] && [ "$i" -lt 5000 ]; do
+    for k in $(hive_kids "${q[$i]}"); do q[${#q[@]}]=$k; done
+    kill "${q[$i]}" 2>/dev/null; i=$((i + 1))
+  done; return 0; }
 HIVE_TEST_PIDS=""   # a test may append pids it wants killed on exit
 hive_test_cleanup() { local p
   trap - EXIT INT TERM

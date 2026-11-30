@@ -133,5 +133,24 @@ check "ask to carolyn: no wake" "$(wake_for w4 'bob ASK @carolyn hi')" ""
 check "broadcast ask: wake" "$(wake_for w5 'bob ASK anyone up?')" "MSG ASK bob anyone up?"
 check "fire: wake" "$(wake_for w6 'bob FIRE peer-silent alice')" "MSG FIRE bob peer-silent alice"
 
+# 8 B5: hive-msg.sh send exits 5 when the hub delivered the ASK and only ntfy failed. That is sent: hive-ask waits for the answer
+# (failing here would invite a retry, and a duplicate ASK); a genuine failure (exit 1) is still "send failed", exit 2
+cp "$AG/hive-msg.sh" "$AG/hive-msg-real.sh"
+cat > "$AG/hive-msg.sh" <<EOF2
+#!/bin/bash
+[ "\$1" = send ] || exec bash "$AG/hive-msg-real.sh" "\$@"
+echo "SEND carol \$2 \$3 [s1/100]" >> "$HIVE_TEST_LOG"
+exit \$(cat "$T/send.rc")
+EOF2
+: > "$HIVE_TEST_LOG"; : > "$INBOX"; echo 5 > "$T/send.rc"
+answer_when_asked bob "still here"
+out=$(ask bob "hub only?" 60); rc=$?; wait
+check "B5: hub delivered, ntfy failed: counts as sent and gets the answer" "$rc $out" "0 still here"
+check "B5: sent exactly once" "$(grep -c '^SEND carol ASK' "$HIVE_TEST_LOG")" 1
+: > "$HIVE_TEST_LOG"; echo 1 > "$T/send.rc"
+out=$(ask bob "really down?" 60 2>&1); rc=$?
+check "B5: a real send failure is still exit 2" "$rc" 2
+mv "$AG/hive-msg-real.sh" "$AG/hive-msg.sh"
+
 echo "ask: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

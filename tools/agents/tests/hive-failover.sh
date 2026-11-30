@@ -68,6 +68,14 @@ check "debounced" "$(wake bob)" "rc=1"
 setup_inboxes 7200
 # (bob's machine is down: only the machines that run the watcher are asked)
 check "stale heartbeat skipped" "$(for a in alice carol; do wake $a; done | tr '\n' ' ')" "rc=1 HIVE_TAKEOVER $M rc=0 "
+# C2) bob heard 80 min ago: past the shared 75-min TM window (#185), so carol is next (the old 90-min window kept bob)
+setup_inboxes 4800; human "$M" | jq -s '.' > "$T/msgs.json"
+check "heard 80 min ago is not a successor (#185)" "$(for a in alice carol; do wake $a; done | tr '\n' ' ')" "rc=1 HIVE_TAKEOVER $M rc=0 "
+# C3) bob heard but at its weekly stop: not eligible, carol is next (#185: one rule for succession and failover)
+setup_inboxes 100
+for a in alice carol; do acct $a; echo "$((HIVE_NOW - 50))|bob|USAGE|10% 100% 2099-01-01T00:00:00Z r5=2099-01-01T00:00:00Z agents=1" >> "$HIVE_STATE_DIR/msg-inbox.log"; done
+human "$M" | jq -s '.' > "$T/msgs.json"
+check "a successor at its weekly stop is skipped (#185)" "$(for a in alice carol; do wake $a; done | tr '\n' ' ')" "rc=1 HIVE_TAKEOVER $M rc=0 "
 # D) message under 10 minutes old: nobody
 setup_inboxes 100; human "$(mkid $((HIVE_NOW - 300)) 1)" | jq -s '.' > "$T/msgs.json"
 check "under 10 min wakes nobody" "$(tm)" "rc=1 rc=1 rc=1 "
@@ -144,8 +152,9 @@ check "retry sent the TM" "$(grep -c 'TM bob until failover' "$T/ntfy.log")" 1
 bash "$H" takeover "$M" >/dev/null; check "retry again sends no second TM" "$(grep -c 'TM bob until failover' "$T/ntfy.log")" 1
 check "and posted no new notice" "$(jq '[.[] | select(.author.bot)] | length' "$T/msgs.json")" 1
 # hive-succession.sh keeps its own args (--post) when a (here expired) failover marker is in the inbox: the weekly handoff still sends TM
-acct carol; rt=$(date +%s); : > "$T/ntfy.log"; rm -f "$HIVE_STATE_DIR/takeover" "$HIVE_STATE_DIR/triagemaster"
-printf '%s|bob|TM|bob until failover %s\n' "$rt" $((rt - 5)) > "$HIVE_STATE_DIR/msg-inbox.log"
+# (#185: bob's notice is 80 min old, so bob is not heard; carol was heard (it sent a message); the notice names alice, the previous holder)
+acct carol; rt=$(date +%s); : > "$T/ntfy.log"; rm -f "$HIVE_STATE_DIR/takeover"; echo alice > "$HIVE_STATE_DIR/triagemaster"; echo "$rt" > "$HIVE_STATE_DIR/.msg-last-sent"
+printf '%s|bob|TM|bob until failover %s\n' $((rt - 4800)) $((rt - 5)) > "$HIVE_STATE_DIR/msg-inbox.log"
 printf '%s|alice|USAGE|10%% 100%% 2099-01-01T00:00:00Z r5=2099-01-01T00:00:00Z at=%s\n' "$rt" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$HIVE_STATE_DIR/msg-inbox.log"
 echo '{"rate_limits":{"seven_day":{"used_percentage":10,"resets_at":4102444800},"five_hour":{"used_percentage":5,"resets_at":4102444800}}}' > "$HIVE_STATE_DIR/usage-snapshot.json"
 check "handoff picks the stand-in" "$(HIVE_ACCOUNTS_DIR= bash "$AG/hive-succession.sh" --post 2>/dev/null)" carol

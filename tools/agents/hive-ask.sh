@@ -24,7 +24,9 @@ hive_handles | grep -qxF -- "$to" || { echo "hive-ask: unknown account '$to' (kn
 grep -qs '^HIVE_MSG_TOPIC=..*' "$HIVE_STATE/msg.conf" || { echo "hive-ask: no channel configured (hive-msg.sh init); not sent" >&2; exit 2; }
 
 id="q$(date -u +%s)$(od -An -N2 -tu2 /dev/urandom | tr -d ' \n')"
-bash "$AG/hive-msg.sh" send ASK "@$to [$id] $q" || { echo "hive-ask: send failed" >&2; exit 2; }
+bash "$AG/hive-msg.sh" send ASK "@$to [$id] $q"; rc=$?
+# 5 = the hub delivered the ASK and only ntfy failed: sent. Failing here would invite a retry, and a duplicate ASK.
+[ "$rc" = 0 ] || [ "$rc" = 5 ] || { echo "hive-ask: send failed" >&2; exit 2; }
 
 # The answer from $to tagged [$id], without the tag; empty if none yet.
 answer() {

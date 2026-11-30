@@ -52,6 +52,9 @@ server.on("upgrade", (req, sock) => {
     else if (m.type === "delta") log(`DELTA ${n} ${m.id} ${m.text}`);
     else if (m.type === "done") log(`DONE ${n} ${m.id} ${m.text}`);
     else if (m.type === "error") log(`ERROR ${n} ${m.id} ${m.error}`);
+    else if (m.type === "msg") { log(`MSG ${n} ${m.id} ${m.repo} ${m.mtype} ${m.text}`); send(m.text === "REFUSE" ? { type: "msg-ack", id: m.id, ok: false, error: "unknown repo" } : { type: "msg-ack", id: m.id, ok: true, legacy: 2 }); }
+    else if (m.type === "cap") log(`CAP ${n} ${(m.repos || []).join(",")}`);
+    else if (m.type === "summary") log(`SUMMARY ${n} ${m.id} ${m.text ?? "ERR " + m.error}`);
     else log(`OTHER ${n} ${s}`);
     if (m.type === "hello" && n === 1) {
       send({ type: "role", active: true });
@@ -60,15 +63,28 @@ server.on("upgrade", (req, sock) => {
       send({ type: "ask", id: "a2", from: "bob", tab: "game1", text: "PLEASE FAIL", context: context() });
       send({ type: "ask", id: "a3", from: "bob", tab: "studio", text: "PLEASE HANG", context: context() });
       send({ type: "ask", id: "a4", from: "bob", tab: "studio", text: "HOOK FAILS", context: context() });
+      // issue #168: a project ask whose repo has a checkout here (TM host), and one whose checkout is missing (stand-in host)
+      send({ type: "ask", id: "a5", from: "bob", tab: "game2", text: "CODE QUESTION", tm: true, context: { ...context(), tab: "game2", project: { id: "game2", name: "Game Two", repo: "example/other", stream: [] } } });
+      send({ type: "ask", id: "a6", from: "bob", tab: "game3", text: "NO CHECKOUT", tm: false, context: { ...context(), tab: "game3", project: { id: "game3", name: "Game Three", repo: "example/missing", stream: [] } } });
     }
     if (m.type === "hello" && n === 2) {
+      send({ type: "presence", at: 1800000200, seen: { alice: 1800000000, tester: 1800000200, "bad handle": 5 } });
+      send({ type: "presence", at: Math.floor(Date.now() / 1000) - 100, seen: { tester: 1 }, ticks: { alice: Math.floor(Date.now() / 1000) - 160, "bad handle": 5 }, tm: { "example/game1": "alice", "EXAMPLE/other": "bob", "example/nope": "carol" } });
+      // the machine channel (issue #135): other machines' messages; junk (bad sender, bad type, our own) must not reach any inbox
+      send({ type: "msg", id: "hv-bob-1", repo: "example/game1", from: "bob", mtype: "HELLO", text: "bob", at: 1800000000 });
+      send({ type: "msg", id: "hv-bob-2", repo: "EXAMPLE/other", from: "bob", mtype: "ASK", text: "multi\nline|with pipe", at: 1800000001, replay: true });
+      send({ type: "msg", id: "hv-x-3", repo: "example/game1", from: "bad handle", mtype: "HELLO", text: "no", at: 1800000002 });
+      send({ type: "msg", id: "hv-x-4", repo: "example/game1", from: "bob", mtype: "ROOT; rm", text: "no", at: 1800000003 });
+      send({ type: "msg", id: "hv-tester-5", repo: "example/game1", from: "tester", mtype: "HELLO", text: "no", at: 1800000004 });
+      send({ type: "msg", id: "hv-bob-6", repo: "example/nowhere", from: "bob", mtype: "HELLO", text: "no", at: 1800000005 });
+      send({ type: "summarize", id: "s1", prompt: "WRITE BULLETS" });
       send({ type: "control", id: "c1", repo: "example/other", action: "ticketmaker", value: "off" });
       send({ type: "control", id: "c2", repo: "example/other", action: "shell", value: "rm -rf /" });
       send({ type: "control", id: "c3", repo: "example/other", action: "toString", value: "x" });
       send({ type: "control", id: "c4", repo: "example/other", action: "__proto__", value: "x" });
     }
     if (m.type === "done" || m.type === "error") answered.add(m.id);
-    if (n === 1 && answered.size === 4) { log("CLOSING 1"); sock.end(frame(8, Buffer.from([0x03, 0xe8]))); }
+    if (n === 1 && answered.size === 6) { log("CLOSING 1"); sock.end(frame(8, Buffer.from([0x03, 0xe8]))); }
   };
   sock.on("data", (d) => {
     buf = Buffer.concat([buf, d]);
@@ -97,6 +113,7 @@ cat > "$T/claude" <<'EOF'
 n=1; until mkdir "$FAKE_DIR/slot.$n" 2>/dev/null; do n=$((n+1)); done   # atomic: asks on different tabs run at once
 printf '%s\n' "$@" > "$FAKE_DIR/args.$n"; pwd > "$FAKE_DIR/cwd.$n"; cat > "$FAKE_DIR/stdin.$n"
 env | grep -c HUB_VOICE_TOKEN > "$FAKE_DIR/tokenenv.$n"
+if grep -qx -- 'text' "$FAKE_DIR/args.$n"; then echo "- Fake bullet"; exit 0; fi   # a summarize run: plain text
 if grep -q 'PLEASE FAIL' "$FAKE_DIR/stdin.$n"; then echo "fake claude: boom" >&2; exit 3; fi
 if grep -q 'PLEASE HANG' "$FAKE_DIR/stdin.$n"; then exec sleep 30; fi
 echo '{"type":"system","subtype":"init"}'
@@ -118,8 +135,19 @@ printf 'HUB_URL=http://127.0.0.1:%s/\nHUB_VOICE_TOKEN=s3cret-voice-token\n' "$(c
 
 # another project's checkout, recorded the way hive-join.sh does, with a fake hive-control.sh
 mkdir -p "$T/hive/example__other/tester" "$T/otherag"
-echo "$T/otherag" > "$T/hive/example__other/tester/checkout"
+mkdir -p "$T/otherag/.git"; echo "$T/otherag" > "$T/hive/example__other/tester/checkout"
 printf '#!/bin/bash\necho "$HIVE_ACCOUNT $* token=${HUB_VOICE_TOKEN:-none}" >> "%s/control.log"\necho "{\\"ticketmaker\\":\\"$2\\"}"\n' "$T/fake" > "$T/otherag/hive-control.sh"
+# the triagemaster's state record (issue #149): this account's own record is sent; one held by someone else is not
+printf '{"v":1,"repo":"example/game1","holder":"tester","tickAt":1800000000,"unassigned":[]}\n' > "$ST/tm-state.json"
+printf '{"v":1,"repo":"example/other","holder":"alice","tickAt":1800000000}\n' > "$T/hive/example__other/tester/tm-state.json"
+# the machine channel (issue #135): two sends waiting in hub-outbox (one the hub refuses), one the sender gave up on long ago, and a live listener
+mkdir -p "$ST/hub-outbox"
+printf 'example/ignored\tHELLO\ttester\n' > "$ST/hub-outbox/o1.msg"
+printf 'example/ignored\tASK\tREFUSE\n' > "$ST/hub-outbox/o2.msg"
+printf 'example/ignored\tASK\told\n' > "$ST/hub-outbox/old.msg"
+node -e 'const t=Date.now()/1000-120; require("fs").utimesSync(process.argv[1], t, t)' "$ST/hub-outbox/old.msg"
+touch "$ST/hub-listen-alive"
+date +%s > "$ST/tm-tick"   # a fresh TM liveness tick (issue #185): sent to the hub once
 env -u HUB_URL -u HUB_VOICE_TOKEN -u HIVE_VOICE_MODEL HIVE_VOICE_TIMEOUT=2 HIVE_STATE="$ST" HIVE_HANDLE=tester HIVE_VOICE_CLAUDE="$T/claude" FAKE_DIR="$T/fake" \
   "${NODE[@]}" "$AG/hive-voice.mjs" 2>"$T/runner.err" & RP=$!
 
@@ -166,6 +194,29 @@ check "stream trimmed to 60" "$(grep -o 'STREAM-ENTRY-[0-9]*\.' "$S" | wc -l | t
 check "oldest dropped" "$(grep -c 'STREAM-ENTRY-9\.' "$S")" 0
 check "newest kept" "$(grep -c 'STREAM-ENTRY-69\.' "$S")" 1
 check "token not in claude env" "$(cat "$T/fake/tokenenv.$N")" 0
+kind() { case $(cat "$1") in */hive-voice-*) echo scratch;; *) echo other;; esac; }
+# 6b issue #168: a project ask with a checkout here runs in it with read-only tools; the studio ask is unchanged; a missing
+# checkout falls back to the scratch dir and the old tool list; a stand-in host is told to say so
+N5=$(grep -l 'CODE QUESTION' "$T"/fake/stdin.* | head -n 1 | sed 's/.*\.//'); A5=$T/fake/args.$N5
+check "project ask cwd is the checkout" "$(cat "$T/fake/cwd.$N5")" "$(cd "$T/otherag" && pwd -P)"
+check "project ask allows Read Grep Glob" "$(grep -cx -e Read -e Grep -e Glob "$A5")" 3
+check "project ask keeps the gh reads" "$(grep -cx 'Bash(gh pr view:\*)' "$A5")" 1
+check "project ask denies edits and writes" "$(grep -A9 -x -- '--disallowedTools' "$A5" | grep -cx -e Edit -e MultiEdit -e Write -e NotebookEdit -e 'Bash(git:\*)')" 5
+check "project ask never allows Edit/Write/git" "$(sed '/--disallowedTools/,$d' "$A5" | grep -cx -e Edit -e Write -e MultiEdit -e NotebookEdit -e 'Bash(git:\*)' -e Bash)" 0
+check "project ask ignores the checkout's own settings" "$(grep -A1 -x -- '--setting-sources' "$A5" | tail -n 1)" user
+# a user-level bypassPermissions must not lift the allow list: every ask pins the permission mode (TM review of #168)
+check "project ask pins --permission-mode default" "$(grep -A1 -x -- '--permission-mode' "$A5" | tail -n 1)" default
+check "studio ask pins --permission-mode default" "$(NS=$(grep -l 'PLEASE HANG' "$T"/fake/stdin.* | head -n 1 | sed 's/.*\.//'); grep -A1 -x -- '--permission-mode' "$T/fake/args.$NS" | tail -n 1)" default
+check "project ask prompt: cite path:line, from the code" "$(grep -c 'path:line' "$A5")" 1
+check "project ask from the TM host: no stand-in note" "$(grep -c 'not the one answering' "$A5")" 0
+check "checkout dir untouched" "$(ls -A "$T/otherag" | sort | tr '\n' ' ')" ".git hive-control.sh "
+N6=$(grep -l 'NO CHECKOUT' "$T"/fake/stdin.* | head -n 1 | sed 's/.*\.//'); A6=$T/fake/args.$N6
+check "missing checkout falls back to scratch" "$(kind "$T/fake/cwd.$N6")" scratch
+check "missing checkout: old tool list, no Read, no deny list" "$(grep -cx -e Read -e Grep -e Glob -e '--disallowedTools' "$A6")" 0
+check "missing checkout prompt says so" "$(grep -c 'checkout is not on this machine' "$A6")" 1
+check "stand-in host says so in its reply" "$(grep -c 'not the one answering' "$A6")" 1
+check "studio ask unchanged: no Read, no deny list, scratch cwd" "$(NS=$(grep -l 'PLEASE HANG' "$T"/fake/stdin.* | head -n 1 | sed 's/.*\.//'); grep -cx -e Read -e '--disallowedTools' -e '--setting-sources' "$T/fake/args.$NS")" 0
+check "game1 ask (no checkout of example/game1 recorded) is scratch too" "$(kind "$T/fake/cwd.$N")" scratch
 # 7 the token never reaches the log; the log exists and records the role
 check "voice.log written" "$(grep -c 'role: active' "$ST/voice.log")" 1
 check "token not logged" "$(grep -c 's3cret-voice-token' "$ST/voice.log" "$T/runner.err" | awk -F: '{s+=$2} END {print s}')" 0
@@ -177,8 +228,55 @@ for c in c1 c2 c3 c4; do
   check "control $c refused" "$(grep -c "\"type\":\"control-result\",\"id\":\"$c\",\"ok\":false,\"error\":\"not an allowed control\"" "$HL")" 1
 done
 check "control never ran" "$(cat "$T/fake/control.log" 2>/dev/null)" ""
+# 7c presence (issue #129): the hub's who-is-live frame lands in peer-presence.txt (the newest frame wins), junk handles dropped
+wait_for 'control-result.*c1' "$HL" 50
+check "presence file" "$(cat "$ST/peer-presence.txt" 2>/dev/null | tr '\n' '|')" "tester 1|"
+# 7c' TM liveness (issue #185): ticks land in peer-ticks.txt in this machine's clock (the hub's clock was 100 s behind, so a
+# tick 60 s before the hub's now is 60 s before local now), in every project dir; the hub's verdict per repo in hub-tm.txt
+for _ in $(seq 1 50); do [ -s "$T/hive/example__other/tester/hub-tm.txt" ] && break; sleep 0.1; done
+tk=$(awk '$1 == "alice" {print $2}' "$ST/peer-ticks.txt" 2>/dev/null); age=$(( $(date +%s) - ${tk:-0} ))
+check "peer tick shifted to the local clock" "$([ "$age" -ge 55 ] && [ "$age" -le 70 ] && echo ok || echo "age $age")" ok
+check "peer ticks: junk handle dropped" "$(grep -c 'bad' "$ST/peer-ticks.txt")" 0
+check "peer ticks in the other project dir too" "$(awk '$1 == "alice"' "$T/hive/example__other/tester/peer-ticks.txt" | wc -l | tr -d ' ')" 1
+check "hub verdict for this repo" "$(cat "$ST/hub-tm.txt" 2>/dev/null)" alice
+check "hub verdict for the other repo (case-insensitive)" "$(cat "$T/hive/example__other/tester/hub-tm.txt" 2>/dev/null)" bob
+wait_for '"type":"tick"' "$HL" 50
+check "a fresh tm-tick goes to the hub once per connection" "$([ "$(grep -c '"type":"tick"' "$HL")" -ge 1 ] && echo yes)" yes
+check "presence frame not 'ignored'" "$(grep -c 'ignored message type presence' "$ST/voice.log")" 0
+# 7c'' the machine channel (issue #135)
+wait_for '^MSG [12] o2 ' "$HL" 80; wait_for '^MSG [12] o1 ' "$HL" 80
+check "outbox send reaches the hub with the state folder's repo, not the file's" "$(grep -c '^MSG [12] o1 example/game1 HELLO tester$' "$HL")" 1
+for _ in $(seq 1 30); do [ -f "$ST/hub-outbox/o1.ack" ] && [ -f "$ST/hub-outbox/o2.ack" ] && break; sleep 0.1; done
+check "ack file says ok and the legacy count" "$(cat "$ST/hub-outbox/o1.ack" 2>/dev/null)" "ok 2"
+check "a refusal is written for the script" "$(cat "$ST/hub-outbox/o2.ack" 2>/dev/null)" "no unknown repo"
+check "answered sends leave the outbox" "$(ls "$ST/hub-outbox" | grep -c '\.msg$')" 0
+check "a send the script gave up on (30 s old) is dropped unsent" "$(grep -c ' old$' "$HL")" 0
+check "hub-link says up with a fresh epoch" "$(awk '$1 == "up" && systime_ok {print "up"}' systime_ok="$([ $(( $(date +%s) - $(awk '{print $2}' "$ST/hub-link") )) -le 15 ] && echo 1)" "$ST/hub-link")" up
+check "hub-link in the other project folder too" "$(awk '{print $1}' "$T/hive/example__other/tester/hub-link" 2>/dev/null)" up
+wait_for '^CAP ' "$HL" 50
+check "cap frame sent while a listener is alive" "$([ "$(grep -c '^CAP ' "$HL")" -ge 1 ] && echo yes)" yes
+check "cap names only the repo whose folder has a live listener (B3), not the other project" "$(grep '^CAP ' "$HL" | awk '{print $3}' | sort -u | tr '\n' ' ')" "example/game1 "
+for _ in $(seq 1 50); do [ -s "$T/hive/example__other/tester/hub-inbox.log" ] && break; sleep 0.1; done
+check "incoming message filed in the repo's inbox" "$(cat "$ST/hub-inbox.log" 2>/dev/null)" "hv-bob-1|1800000000|bob|HELLO|bob"
+check "incoming message for another repo (case-insensitive), control chars blanked, pipes kept" "$(cat "$T/hive/example__other/tester/hub-inbox.log" 2>/dev/null)" "hv-bob-2|1800000001|bob|ASK|multi line|with pipe"
+check "no junk reached any inbox" "$(cat "$ST/hub-inbox.log" "$T/hive/example__other/tester/hub-inbox.log" | grep -c 'no$')" 0
+# 7d the TM state record goes to the hub as a tm-state frame, only when this account holds the role (issue #149)
+wait_for '"type":"tm-state"' "$HL" 50
+check "tm-state sent for the project this account is TM of" "$([ "$(grep -c '"type":"tm-state","repo":"example/game1","state":{"v":1,"repo":"example/game1","holder":"tester"' "$HL")" -ge 1 ] && echo yes)" yes
+check "tm-state not sent for a record someone else holds" "$(grep -c 'example/other.*tm-state\|tm-state.*example/other' "$HL")" 0
+check "voice prompt explains context.tm and orders" "$(grep -c 'context.tms' "$A")" 1
+check "voice prompt: ticket-maker is studio-wide, beacon field not a setting" "$(grep -c 'studio-wide per repo' "$A")" 1
+# 7e follow-ups from a plain-language ask (issue #156): the voice ends its reply with an @follow line the hub acts on
+check "voice prompt: @follow for a hub-watchable target" "$(grep -cF '`@follow <target> [Nd]`' "$A")" 1
+check "voice prompt: @follow ask for a condition the hub can't watch" "$(grep -cF '`@follow ask <project id>' "$A")" 1
+check "voice prompt: @follow only on the member's own ask" "$(grep -cF "latest message asks to be told" "$A")" 1
+# 7f a hub `summarize` (issue #178) is answered with one plain claude run: the prompt on stdin, no tools, no chat message
+wait_for '^SUMMARY 2 s1 ' "$HL" 50
+check "summarize answered with claude's text" "$(grep '^SUMMARY 2 s1 ' "$HL")" "SUMMARY 2 s1 - Fake bullet"
+check "summarize gives claude no tools" "$(grep -l '^text$' "$T"/fake/args.* | xargs grep -c 'allowedTools' | awk -F: '{s+=$2} END {print s}')" 0
 # 8 SIGTERM stops it cleanly
 kill -TERM $RP; for _ in $(seq 1 30); do kill -0 $RP 2>/dev/null || break; sleep 0.1; done
+check "hub-link says down after the runner stops" "$(awk '{print $1}' "$ST/hub-link")" down
 check "sigterm exit" "$(kill -0 $RP 2>/dev/null && echo running || { wait $RP; echo "exit $?"; })" "exit 0"
 RP=""
 kill $HP 2>/dev/null; wait $HP 2>/dev/null; HP=""
