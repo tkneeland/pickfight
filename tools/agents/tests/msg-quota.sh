@@ -96,6 +96,28 @@ check "capped: USAGE never exempt" "$(sent_type USAGE)" 0
 HIVE_NOW=$((base + 86400)) send INFO "next UTC day"; check "capped: a new UTC day restarts the budget" "$(sent_type INFO)" 8
 unset HIVE_MSG_DAILY_MAX
 
+# 1c one counter per machine (issue #230): two state dirs (two repos or accounts) share HIVE_MSG_COUNT_DIR, every type is counted
+# (FIRE and TM too), and concurrent senders lose no count
+reset; export HIVE_MSG_DAILY_MAX=10; C=$T/shared; S2=$T/state2; mkdir -p "$C" "$S2"; rm -f "$C"/.msg-count-*; cp "$S/msg.conf" "$S2/msg.conf"
+export HIVE_MSG_COUNT_DIR=$C
+send2() { HIVE_STATE_DIR=$S2 HIVE_ACCOUNT=bob bash "$AG/hive-msg.sh" send "$@" 2>/dev/null; }
+for i in 1 2 3; do send INFO "a$i"; done; for i in 1 2 3; do send2 INFO "b$i"; done
+check "shared: 6 sends from two state dirs, one counter" "$(cat "$C"/.msg-count-* | wc -l | tr -d ' ')" 6
+check "shared: neither state dir keeps its own counter" "$(ls "$S"/.msg-count-* "$S2"/.msg-count-* 2>/dev/null | wc -l | tr -d ' ')" 0
+send FIRE x; send2 TM y; send CLAIM 1
+check "shared: FIRE, TM and CLAIM are counted" "$(cat "$C"/.msg-count-* | wc -l | tr -d ' ')" 9
+send2 INFO "b4"; check "shared: bob's INFO stopped by alice's sends (rc 4)" "$?" 4
+send INFO "a4"; check "shared: alice's INFO stopped too" "$?" 4
+send FIRE z; check "shared: FIRE still goes out past the cap" "$?" 0
+check "shared: ... and is counted" "$(cat "$C"/.msg-count-* | wc -l | tr -d ' ')" 10
+rm -f "$C"/.msg-count-*; export HIVE_MSG_DAILY_MAX=1000
+for i in 1 2 3 4 5 6; do send CLAIM "p$i" & send2 CLAIM "q$i" & done; wait
+check "shared: 12 concurrent senders, 12 counts (none lost)" "$(cat "$C"/.msg-count-* | wc -l | tr -d ' ')" 12
+echo x > "$C/.msg-count-2020-01-01"; send CLAIM old
+check "shared: an earlier day's counter is removed" "$(ls "$C" | grep -c 2020-01-01)" 0
+unset HIVE_MSG_DAILY_MAX HIVE_MSG_COUNT_DIR
+reset
+
 # 2 HTTP 429: back off until now + retry-after, logged once; nothing is sent until then; header dump cleaned up
 reset
 HIVE_TEST_CODE=429 HIVE_TEST_RA=40000 send CLAIM 5; check "429: send fails" "$?" 3
@@ -192,8 +214,8 @@ check "lock: second supervisor exits at once" "$(quick bash "$AG/hive-msg.sh" ru
 check "lock: windows supervisor shares the run lock" "$(quick bash "$AG/windows/hive-supervise.sh" msg)" "rc=0"
 kill $holder; wait $holder 2>/dev/null
 bash "$AG/hive-msg.sh" listen 2>/dev/null </dev/null & lp=$!; HIVE_TEST_PIDS="$HIVE_TEST_PIDS $lp"
-i=0; while [ "$(cat "$S/msg-listen.pid" 2>/dev/null)" != "$lp" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
-check "lock: stale pid taken over" "$(cat "$S/msg-listen.pid" 2>/dev/null)" "$lp"
+i=0; while [ "$(cut -d" " -f1 "$S/msg-listen.pid" 2>/dev/null)" != "$lp" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+check "lock: stale pid taken over" "$(cut -d" " -f1 "$S/msg-listen.pid" 2>/dev/null)" "$lp"
 hive_kill_tree $lp; wait $lp 2>/dev/null
 check "lock: released on exit" "$([ -f "$S/msg-listen.pid" ] && echo held || echo gone)" gone
 rm -f "$S/msg-run.pid"

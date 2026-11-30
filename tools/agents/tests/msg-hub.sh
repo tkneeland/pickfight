@@ -66,7 +66,7 @@ check "beacon legacy 0: hub got it" "$(hub_n)" 1
 check "beacon legacy 0: the repo, type and text on the wire" "$(cat "$T/hub.log")" "$(printf 'example/project\tHELLO\talice')"
 check "beacon legacy 0: no ntfy message" "$(ntfy_n)" 0
 check "beacon legacy 0: counts as sent (HELLO gate)" "$([ -s "$S/.msg-last-sent" ] && echo yes)" yes
-check "beacon legacy 0: ntfy budget untouched" "$([ -f "$S/.msg-count" ] && echo used || echo untouched)" untouched
+check "beacon legacy 0: ntfy budget untouched" "$(ls "$S"/.msg-count-* >/dev/null 2>&1 && echo used || echo untouched)" untouched
 send USAGE "10% 20% 2026-12-01T00:00:00Z r5=2026-11-30T00:00:00Z agents=1"; send INFO "stall: x"
 check "USAGE and INFO are beacons too" "$(hub_n) $(ntfy_n)" "3 0"
 check "no outbox litter after answers" "$(ls "$BOX" | wc -l | tr -d ' ')" 0
@@ -125,7 +125,7 @@ reset; send FIRE "x"; check "FIRE with the hub and ntfy both fine: rc 0" "$?" 0
 reset; touch "$T/nolink"; sleep 0.3; echo "down $(date +%s)" > "$S/hub-link"; HIVE_TEST_CODE=500 send FIRE x; check "hub down and ntfy failing: still plain failure rc 1" "$?" 1
 rm -f "$T/nolink"; sleep 0.4
 # 5d the budget: a capped beacon is not capped on the hub
-reset; echo "$(TZ=UTC date +%Y-%m-%d) 95" > "$S/.msg-count"; send HELLO a; check "capped budget: hub still takes the beacon" "$? $(hub_n) $(ntfy_n)" "0 1 0"
+reset; for _i in $(seq 95); do echo x; done > "$S/.msg-count-$(TZ=UTC date +%Y-%m-%d)"; send HELLO a; check "capped budget: hub still takes the beacon" "$? $(hub_n) $(ntfy_n)" "0 1 0"
 # 5d2 the recovery drill's marker (#181): hub-blocked sends the message over ntfy, never the hub; a stale marker is swept and ignored
 reset; send ASK a; check "no marker: the hub takes it, and .msg-hub-ok names it" "$(hub_n) $([ -s "$S/.msg-hub-ok" ] && echo ok)" "1 ok"
 reset; echo 1 > "$S/hub-blocked"; send ASK a; rc=$?

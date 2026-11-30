@@ -66,11 +66,16 @@ function Get-PassFingerprint([string]$root, [string]$agents) {
   }
   return ($h -join ":")
 }
-# git pull -q --ff-only in the repo root: errors tolerated, a hung pull is killed after 60 s
+# git pull -q --ff-only in the repo root (when idle, see below): errors tolerated, a hung pull is killed after 60 s
+# Only when hive_checkout_idle (hive-env.sh, via bash) says the checkout is on the main branch with no tracked changes: a
+# checkout a person or session is working in is never pulled (#175, #229). Not idle, or the check failing, skips the pull.
 function Update-Repo([string]$root) {
   try {
+    $envSh = (Join-Path $here "..\hive-env.sh").Replace("\", "/")
+    $idle = (& $bash --login -c ". '$envSh' >/dev/null 2>&1; hive_checkout_idle '$($root.Replace('\', '/'))' && echo idle" 2>$null) -join ""
+    if ($idle.Trim() -ne "idle") { return }
     $g = Start-Process -FilePath git -ArgumentList @("pull", "-q", "--ff-only") -WorkingDirectory $root -WindowStyle Hidden -PassThru
-    if (-not $g.WaitForExit(60000)) { & taskkill.exe /PID $g.Id /T /F | Out-Null }
+    if (-not $g.WaitForExit(60000)) { Stop-HiveTree $g.Id }
   } catch { }
 }
 function Find-Claude {
@@ -84,14 +89,14 @@ function Find-Claude {
 
 # one keepalive per account per machine. The pid file is "<pid> <start time ticks>": a live process with another start
 # time is a recycled pid, not a running keepalive.
-if (Test-Path $pidFile) {
-  $parts = ((Get-Content $pidFile) | Select-Object -First 1) -split ' '
-  $old = Get-Process -Id ([int]$parts[0]) -ErrorAction SilentlyContinue
-  if ($old -and $old.Id -ne $PID -and $old.ProcessName -like "powershell*" -and $parts.Count -gt 1 -and [string]$old.StartTime.ToUniversalTime().Ticks -eq $parts[1]) { Write-Host "keepalive already running (pid $($old.Id))"; exit 0 }
-}
+$old = Get-HivePidProc $pidFile "powershell"
+if (-not $old) { $old = Get-HivePidProc $pidFile "pwsh" }
+if ($old -and $old.Id -ne $PID) { Write-Host "keepalive already running (pid $($old.Id))"; exit 0 }
 Set-Content -Path $pidFile -Value "$PID $((Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks)"
 $claude = if ($ClaudePath) { $ClaudePath } else { Find-Claude }
 $keep = (Join-Path $here "..\hive-keepalive.sh").Replace("\", "/")
+$passSh = (Join-Path $here "..\hive-pass.sh").Replace("\", "/")
+$shortSecs = 60   # TM_SHORT_PASS_SECS default; hive-pass.sh end applies the configured value
 $promptFile = Join-Path $stateDir "keepalive-prompt.txt"
 Write-Log "keepalive started for $Account (pid $PID, claude $claude)"
 Set-Status "running" "starting"
@@ -118,12 +123,14 @@ while ($true) {
     if ($SkipPermissions) { $argList += "--dangerously-skip-permissions" }
     $started = Get-Date
     Write-Log "session starting"
+    & $bash --login $passSh start 2>$null | Out-Null   # .tm-pass-start (#227: same records as hive-at-headless.sh)
+    $alive = $false
     Set-Status "session" ("started " + $started.ToUniversalTime().ToString("HH:mm:ss") + "Z")
     # the prompt goes in on stdin (no quoting limits); the session runs hidden in the repo root
     $p = Start-Process -FilePath $claude -ArgumentList $argList -WorkingDirectory $repoRoot -WindowStyle Hidden -PassThru `
       -RedirectStandardInput $promptFile `
       -RedirectStandardOutput (Join-Path $stateDir "keepalive-session.out") -RedirectStandardError (Join-Path $stateDir "keepalive-session.err")
-    Set-Content -Path (Join-Path $stateDir "keepalive-claude.pid") -Value $p.Id
+    Write-HivePid (Join-Path $stateDir "keepalive-claude.pid") $p
     # Pass cap (issue #124): end the session after MaxPassSec, or when hive.md / the session prompt changed (checked every
     # CheckSec; a zero-token file hash, no model turn), so a long pass never keeps running on stale rules. The next session
     # then starts as usual. Before each re-hash the repo is pulled (git pull -q --ff-only, errors tolerated, 60 s bound),
@@ -132,6 +139,7 @@ while ($true) {
     $fp0 = Get-PassFingerprint $repoRoot $here
     $why = ""
     while (-not $p.WaitForExit($CheckSec * 1000)) {
+      if (-not $alive -and ((Get-Date) - $started).TotalSeconds -ge $shortSecs) { $alive = $true; & $bash --login $passSh alive 2>$null | Out-Null }
       if (((Get-Date) - $started).TotalSeconds -ge $MaxPassSec) { $why = "pass reached the ${MaxPassSec}s cap" }
       else {
         Update-Repo $repoRoot
@@ -139,7 +147,7 @@ while ($true) {
       }
       if ($why) {
         Write-Log "ending pass: $why; starting a fresh one"
-        & taskkill.exe /PID $p.Id /T /F | Out-Null
+        Stop-HiveTree $p.Id
         $p.WaitForExit()
         break
       }
@@ -148,6 +156,13 @@ while ($true) {
     Write-Log "session ended after ${ran}s (exit $($p.ExitCode))"
     # a pass we ended on purpose (cap, changed rules) is not a crash or limit loop: no short-run backoff
     $wait = if ($ran -lt $ShortRunSec -and -not $why) { $BackoffSec } else { $PauseSec }
+    # crash-loop record (#227): hive_tm_crashloop reads it, so a claude that keeps exiting at once drops the TM lease
+    # ("-" = no reason: Windows PowerShell 5.1 drops an empty argument)
+    $startEpoch = [DateTimeOffset]::new($started.ToUniversalTime()).ToUnixTimeSeconds()
+    $whyArg = if ($why) { $why } else { "-" }
+    $backOut = ((& $bash --login $passSh end $startEpoch $whyArg ($log.Replace("\", "/")) 2>$null) -join "") -replace '[^0-9]', ''
+    $back = if ($backOut) { [int]$backOut } else { 0 }
+    if ($back -gt $wait) { $wait = $back }
   } catch {
     Write-Log "error: $($_.Exception.Message)"
     $wait = $BackoffSec

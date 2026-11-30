@@ -9,13 +9,8 @@ $stateDir = Get-HiveStateDir (Find-GitBash) $here $Account
 foreach ($kind in @("triage", "automerge", "beacon", "msg", "voice")) {
   $pidFile = Join-Path $stateDir "$kind.pid"
   if (-not (Test-Path $pidFile)) { Write-Host "$kind : no pid file"; continue }
-  $id = [int](Get-Content $pidFile)
-  $proc = Get-Process -Id $id -ErrorAction SilentlyContinue
-  if ($proc -and $proc.ProcessName -eq "bash") {
-    & taskkill.exe /PID $id /T /F | Out-Null   # /T kills the child bash/gh/sleep processes too
-    Write-Host "$kind : stopped (pid $id)"
-  } else { Write-Host "$kind : not running" }
-  Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
+  $id = Stop-HivePid $pidFile "bash"   # only a pid whose name and start time match; /T kills the child bash/gh/sleep too
+  if ($id) { Write-Host "$kind : stopped (pid $id)" } else { Write-Host "$kind : not running" }
 }
 # a killed hive-automerge.sh leaves its lock file behind; the next run sees the dead pid and ignores it
 # msys forks are not always children in the Windows process tree, so taskkill /T can miss a running watcher: sweep any
@@ -28,18 +23,18 @@ $ourIds = @($ours | ForEach-Object { $_.ProcessId })
 # the channel listener's curl.exe is a native process outside the msys process group, and its URL comes in on stdin
 # (curl -K -), so it is found by its parent: one of this repo's watcher shells
 $procs | Where-Object { $_.Name -eq "curl.exe" -and $ourIds -contains $_.ParentProcessId } |
-  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; Write-Host "swept channel listener curl (pid $($_.ProcessId))" }
-$ours | ForEach-Object { & taskkill.exe /PID $_.ProcessId /T /F 2>$null | Out-Null; Write-Host "swept leftover watcher (pid $($_.ProcessId))" }
+  ForEach-Object { Stop-HiveProc $_.ProcessId; Write-Host "swept channel listener curl (pid $($_.ProcessId))" }
+$ours | ForEach-Object { Stop-HiveTree $_.ProcessId; Write-Host "swept leftover watcher (pid $($_.ProcessId))" }
 # the hub voice runner is a native node.exe, also outside the msys process group
 $procs | Where-Object { $_.Name -eq "node.exe" -and $_.CommandLine -match ($rx + 'hive-voice\.mjs') } |
-  ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; Write-Host "swept voice runner (pid $($_.ProcessId))" }
+  ForEach-Object { Stop-HiveProc $_.ProcessId; Write-Host "swept voice runner (pid $($_.ProcessId))" }
 # the always-on AT session (hive-keepalive.ps1) and the claude it spawned. The "hive AT session (<repo>, <handle>)" task restarts
 # the keepalive within 5 minutes; to stop it for good, unregister that task (see README).
 foreach ($k in @("keepalive.pid", "keepalive-claude.pid")) {
   $f = Join-Path $stateDir $k
   if (-not (Test-Path $f)) { continue }
-  $id = [int](((Get-Content $f) | Select-Object -First 1) -split ' ')[0]
-  $proc = Get-Process -Id $id -ErrorAction SilentlyContinue
-  if ($proc) { & taskkill.exe /PID $id /T /F | Out-Null; Write-Host "$k : stopped (pid $id)" }
-  Remove-Item $f -Force -ErrorAction SilentlyContinue
+  # both files carry start ticks; a stale or recycled pid is removed, never killed
+  if ($k -eq "keepalive.pid") { $id = Stop-HivePid $f "powershell"; if (-not $id) { $id = Stop-HivePid $f "pwsh" } }
+  else { $id = Stop-HivePid $f "*" }
+  if ($id) { Write-Host "$k : stopped (pid $id)" }
 }

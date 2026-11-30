@@ -28,17 +28,8 @@ $env:HIVE_ACCOUNT = $Account
 $stateDir = Get-HiveStateDir $bash $here $Account
 $checkouts = if ($env:HIVE_CHECKOUT_DIR) { $env:HIVE_CHECKOUT_DIR } else { Split-Path -Parent $root }
 function Invoke-Bash([string]$cmd) { & $bash --login -c $cmd 2>$null }
-function Test-Pid([string]$file) {
-  if (-not (Test-Path $file)) { return $false }
-  $p = Get-Process -Id ([int](Get-Content $file)) -ErrorAction SilentlyContinue
-  return [bool]($p -and $p.ProcessName -eq "bash")
-}
-function Stop-Pid([string]$file) {
-  if (Test-Path $file) {
-    & taskkill.exe /PID ([int](Get-Content $file)) /T /F 2>$null | Out-Null
-    Remove-Item $file -Force -ErrorAction SilentlyContinue
-  }
-}
+function Test-Pid([string]$file, [string]$lock = "") { return Test-HiveRunning $file $lock $bash $here $stateDir "bash" }
+function Stop-Pid([string]$file) { [void](Stop-HivePid $file "bash") }
 
 $repos = @(Invoke-Bash "bash '$agents/hive-stack.sh' list" | ForEach-Object { "$_".Trim() } | Where-Object { $_ -match "/" })
 $rootU = $root.Replace("\", "/")
@@ -58,6 +49,10 @@ foreach ($repo in $repos) {
   $pidFile = Join-Path $stateDir "wd-automerge-$n.pid"
   if (-not $tm) { if (Test-Path $pidFile) { Stop-Pid $pidFile; Write-Host "stopped the automerger of $repo (not the triagemaster)" }; continue }
   if (Test-Pid $pidFile) { continue }
+  # hive-start.ps1 runs this install's own automerger as automerge.pid, and its supervisor holds supervise-automerge.pid: a copy
+  # started here would exit on that lock and be relaunched every minute (#228). Running either way means leave it.
+  $self0 = (Invoke-Bash "cd '$rootU' && . tools/agents/hive-env.sh >/dev/null 2>&1; echo `$REPO" | Select-Object -Last 1)
+  if ($repo -ieq "$self0" -and (Test-Pid (Join-Path $stateDir "automerge.pid") "supervise-automerge.pid")) { continue }
   $own = Join-Path $checkouts $n
   $hasHive = (Test-Path (Join-Path $own "hive.conf")) -and (Test-Path (Join-Path $own "tools\agents\windows\hive-supervise.sh")) -and
     ((Test-Path (Join-Path $own "tools\agents\accounts\$Account.conf")) -or (Test-Path (Join-Path $HOME ".claude\hive\studio\accounts\$Account.conf")))
@@ -70,7 +65,7 @@ foreach ($repo in $repos) {
           else { @("--login", "$agents/hive-automerge-stack.sh", $repo) }
   $p = Start-Process -FilePath $bash -ArgumentList $argv -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput (Join-Path $stateDir "wd-automerge-$n.out") -RedirectStandardError (Join-Path $stateDir "wd-automerge-$n.err")
-  Set-Content -Path $pidFile -Value $p.Id
+  Write-HivePid $pidFile $p
   Write-Host "automerger of $repo started (pid $($p.Id))"
 }
 
@@ -96,7 +91,7 @@ if ($tm) {
     $p = Start-Process -FilePath $bash -ArgumentList @("--login", "$agents/windows/hive-supervise.sh", "msg") -WindowStyle Hidden -PassThru `
       -RedirectStandardOutput (Join-Path $stateDir "wd-chan-$n.out") -RedirectStandardError (Join-Path $stateDir "wd-chan-$n.err")
     Remove-Item Env:HIVE_STATE_DIR, Env:HIVE_MSG_LISTEN_ONLY, Env:HIVE_MSG_WAKE -ErrorAction SilentlyContinue
-    Set-Content -Path $pidFile -Value $p.Id
+    Write-HivePid $pidFile $p
     Write-Host "channel listener of $repo started (pid $($p.Id))"
   }
 }

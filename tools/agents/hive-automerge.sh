@@ -13,8 +13,8 @@
 # REQUIRE_CI=0: a PR with no checks counts as green.
 . "$(dirname "$0")/hive-env.sh" || exit 1
 LOCK=$HIVE_STATE/automerge.lock
-if [ -f "$LOCK" ] && kill -0 "$(cat "$LOCK")" 2>/dev/null; then echo "ALREADY RUNNING"; exit 0; fi
-echo $$ > "$LOCK"; trap 'rm -f "$LOCK"' EXIT
+hive_pidlock "$LOCK" || { echo "ALREADY RUNNING"; exit 0; }
+trap 'hive_pidunlock "$LOCK"' EXIT
 # "PR conflicts" markers hold the PR head they were raised for: a new push re-arms the notice, and the marker goes once
 # the PR stops conflicting or is no longer open.
 STUCK_DIR=$HIVE_STATE/stuck; mkdir -p "$STUCK_DIR"

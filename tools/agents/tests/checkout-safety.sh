@@ -66,5 +66,14 @@ stk checkout example/proj >/dev/null
 check "dirty main: HEAD unchanged" "$(git -C "$T/co/proj" rev-parse HEAD)" "$main0"
 check "dirty main: edit kept" "$(tail -n 1 "$T/co/proj/f")" dirty
 
+# --- #229: the Windows keepalive pulls only through hive_checkout_idle (PowerShell cannot run here: check the source)
+ps1=$AG/windows/hive-keepalive.ps1
+body=$(awk '/^function Update-Repo/{f=1} f{print} f&&/^}/{exit}' "$ps1")
+check "keepalive Update-Repo calls hive_checkout_idle" "$(printf %s "$body" | grep -c 'hive_checkout_idle')" 1
+idle_line=$(printf '%s\n' "$body" | grep -n 'hive_checkout_idle' | head -n 1 | cut -d: -f1)
+pull_line=$(printf '%s\n' "$body" | grep -n '"pull"' | head -n 1 | cut -d: -f1)
+check "keepalive Update-Repo checks idle before it pulls" "$([ -n "$idle_line" ] && [ -n "$pull_line" ] && [ "$idle_line" -lt "$pull_line" ] && echo yes || echo no)" yes
+check "keepalive Update-Repo returns when not idle" "$(printf %s "$body" | grep -c 'ne "idle") { return }')" 1
+
 echo "checkout-safety: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

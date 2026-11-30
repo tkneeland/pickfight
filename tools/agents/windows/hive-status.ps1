@@ -13,8 +13,8 @@ foreach ($kind in @("triage", "automerge", "beacon", "msg", "voice")) {
   $pidFile = Join-Path $stateDir "$kind.pid"
   $state = "stopped"
   if (Test-Path $pidFile) {
-    $proc = Get-Process -Id ([int](Get-Content $pidFile)) -ErrorAction SilentlyContinue
-    if ($proc -and $proc.ProcessName -eq "bash") { $state = "running (pid $($proc.Id))" } else { $state = "dead (stale pid file)" }
+    $proc = Get-HivePidProc $pidFile "bash"
+    if ($proc) { $state = "running (pid $($proc.Id))" } else { $state = "dead (stale pid file)" }
   }
   Write-Host ("{0,-10} {1}" -f $kind, $state)
   $sf = Join-Path $stateDir "$kind-status.json"
@@ -23,8 +23,9 @@ foreach ($kind in @("triage", "automerge", "beacon", "msg", "voice")) {
 $kpid = Join-Path $stateDir "keepalive.pid"
 $kstate = "stopped"
 if (Test-Path $kpid) {
-  $kp = Get-Process -Id ([int](((Get-Content $kpid) | Select-Object -First 1) -split " ")[0]) -ErrorAction SilentlyContinue
-  if ($kp -and $kp.ProcessName -like "powershell*") { $kstate = "running (pid $($kp.Id))" } else { $kstate = "dead (stale pid file)" }
+  $kp = Get-HivePidProc $kpid "powershell"
+  if (-not $kp) { $kp = Get-HivePidProc $kpid "pwsh" }
+  if ($kp) { $kstate = "running (pid $($kp.Id))" } else { $kstate = "dead (stale pid file)" }
 }
 Write-Host ("{0,-10} {1}" -f "keepalive", $kstate)
 $ksf = Join-Path $stateDir "keepalive-status.json"

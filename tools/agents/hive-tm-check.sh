@@ -9,6 +9,9 @@
 # watcher touches .triage-watch-alive every tick, the msg supervisor rewrites msg-status.json every minute.
 # HIVE_TM_CHECK_SKIP_PROCS=1 skips the watcher checks (tests).
 . "$(dirname "$0")/hive-env.sh" || exit 1
+# Every gh call has a time limit and no stdin (issue #230: a half-open connection hangs gh, and the beacon tick with it).
+_gh=$(type -P gh 2>/dev/null)
+gh() { hive_timeout "${HIVE_GH_TIMEOUT:-30}" "${_gh:-gh}" "$@" </dev/null; }
 QUIET=0; [ "${1:-}" = --quiet ] && QUIET=1
 fails=0
 say() { local lvl=$1; shift; [ "$lvl" = FAIL ] && fails=$((fails+1))

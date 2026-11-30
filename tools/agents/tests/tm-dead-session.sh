@@ -85,5 +85,18 @@ touch -t "$old" "$S/.tm-pass-short"
 healthy; rm -f "$S/tm-tick"; tick >/dev/null
 check "7 a 2-hour-old crash record no longer blocks the tick" "$([ -f "$S/tm-tick" ] && echo yes || echo no)" yes
 
+# 8 the Windows keepalive (#227) calls the same hive-pass.sh: start / end / alive drive the records hive_tm_crashloop reads
+rm -f "$S/.tm-pass-short" "$S/.tm-pass-start" "$S/tm-tick"; : > "$T/win.log"
+hp() { env HOME=$T/home HIVE_ACCOUNT=alice HIVE_STATE_DIR=$S REPO_PATH=$ROOT_FIX bash "$AG/hive-pass.sh" "$@"; }
+hp start; check "8 start records the pass start" "$([ $(( $(date +%s) - $(cat "$S/.tm-pass-start") )) -lt 5 ] && echo fresh)" fresh
+for i in 1 2 3; do ps=$(date +%s); hp end "$ps" - "$T/win.log" >/dev/null; done
+check "8 three short passes counted" "$(shorts)" 3
+check "8 logged like the bash wrapper" "$(grep -c 'crash loop: 3 short passes in a row' "$T/win.log")" 1
+healthy; out=$(tick); check "8 the Windows crash loop drops the lease" "$out" "no tick: the headless session is crash-looping (3 passes in a row ended in under 60s)"
+hp end "$(( $(date +%s) - 100 ))" - "$T/win.log" >/dev/null; check "8 a pass that ran 100s resets" "$(shorts)" 0
+echo 2 > "$S/.tm-pass-short"; hp end "$(date +%s)" "cap" "$T/win.log" >/dev/null; check "8 a pass the keepalive ended itself resets" "$(shorts)" 0
+echo 2 > "$S/.tm-pass-short"; hp alive; check "8 alive resets" "$(shorts)" 0
+check "8 hive-keepalive.ps1 calls hive-pass.sh start, alive and end" "$(grep -c 'passSh \(start\|alive\|end\)' "$AG/windows/hive-keepalive.ps1")" 3
+
 echo "tm-dead-session: $pass passed, $fail failed"
 [ "$fail" = 0 ]
