@@ -17,6 +17,11 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+# CRLF checkout (#226): bash cannot source a CRLF hive-env.sh, so every daemon would die with only a line in *-supervisor.err.
+$envFile = Join-Path (Split-Path -Parent $here) "hive-env.sh"
+if ((Test-Path $envFile) -and ([System.IO.File]::ReadAllText($envFile).Contains("`r"))) {
+  throw "$envFile has CRLF line endings (git autocrlf on Windows), so the hive daemons cannot start. Fix: add 'tools/agents/** text eol=lf' to .gitattributes, then run: git add --renormalize . ; git checkout -- tools/agents"
+}
 . (Join-Path $here "hive-common.ps1")
 $bash = Find-GitBash
 $sup = (Join-Path $here "hive-supervise.sh").Replace("\", "/")
@@ -27,12 +32,10 @@ $env:HIVE_ACCOUNT = $Account
 foreach ($kind in @("triage", "automerge", "beacon", "msg", "voice")) {
   if ($Only -ne "both" -and $Only -ne $kind) { continue }
   $pidFile = Join-Path $stateDir "$kind.pid"
-  if (Test-Path $pidFile) {
-    $old = Get-Process -Id ([int](Get-Content $pidFile)) -ErrorAction SilentlyContinue
-    if ($old -and $old.ProcessName -eq "bash") { Write-Host "$kind already running (pid $($old.Id))"; continue }
-  }
+  $lock = if ($kind -eq "msg") { "msg-run.pid" } else { "supervise-$kind.pid" }
+  if (Test-HiveRunning $pidFile $lock $bash $here $stateDir "bash") { Write-Host "$kind already running"; continue }
   $p = Start-Process -FilePath $bash -ArgumentList @("--login", $sup, $kind) -WindowStyle Hidden -PassThru `
     -RedirectStandardOutput (Join-Path $stateDir "$kind-supervisor.out") -RedirectStandardError (Join-Path $stateDir "$kind-supervisor.err")
-  Set-Content -Path $pidFile -Value $p.Id
+  Write-HivePid $pidFile $p
   Write-Host "$kind started (pid $($p.Id)) for $Account; state in $stateDir"
 }

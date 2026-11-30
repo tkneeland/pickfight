@@ -24,6 +24,11 @@
 param([Parameter(Mandatory = $true)][string]$Account, [switch]$NoSession, [switch]$NoWatchdog, [switch]$SkipPermissions)
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+# CRLF checkout (#226): bash cannot source a CRLF hive-env.sh, so every daemon would die with only a line in *-supervisor.err.
+$envFile = Join-Path (Split-Path -Parent $here) "hive-env.sh"
+if ((Test-Path $envFile) -and ([System.IO.File]::ReadAllText($envFile).Contains("`r"))) {
+  throw "$envFile has CRLF line endings (git autocrlf on Windows), so the hive daemons cannot start. Fix: add 'tools/agents/** text eol=lf' to .gitattributes, then run: git add --renormalize . ; git checkout -- tools/agents"
+}
 $start = Join-Path $here "hive-start.ps1"
 $keepalive = Join-Path $here "hive-keepalive.ps1"
 $repo = Split-Path -Leaf (Resolve-Path (Join-Path $here "..\..\..")).Path   # one task pair per game on a machine

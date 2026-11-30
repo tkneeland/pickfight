@@ -29,15 +29,15 @@ _s=$0; case $_s in */*) _s=${_s%/*};; *) _s=.;; esac
 hive_studio_sync   # the hub's studio settings (ticket limits, in/out and the triagemaster queue), at most every 5 min
 # Coverage-gap FIRE (issue #122, zero tokens): on the triagemaster, any hive-tm-check FAIL posts a deduped FIRE to hub chat
 # and ntfy (hive-tm-fire.sh). Runs every tick, before the send gate and the SINGLE_ACCOUNT exit; never stops the beacon.
-bash "$HIVE_DIR/hive-tm-fire.sh" >/dev/null 2>>"$HIVE_STATE/beacon.log" || true
+hive_timeout "${HIVE_BEACON_JOB_SECS:-300}" bash "$HIVE_DIR/hive-tm-fire.sh" >/dev/null 2>>"$HIVE_STATE/beacon.log" || true
 # TM state record (issue #149, zero tokens): the triagemaster assigns ready tickets nobody took after the nudge window and writes
 # $HIVE_STATE/tm-state.json, which the voice runner sends to the hub as the chat's context.tm. Never stops the beacon.
-bash "$HIVE_DIR/hive-tm-state.sh" tick >/dev/null 2>>"$HIVE_STATE/beacon.log" || true
+hive_timeout "${HIVE_BEACON_JOB_SECS:-300}" bash "$HIVE_DIR/hive-tm-state.sh" tick >/dev/null 2>>"$HIVE_STATE/beacon.log" || true
 # Stall pushes (issue #123, zero tokens): unreviewed PRs, unanswered ASKs, an idle TM with work, capped accounts holding work (on the
 # triagemaster) and this machine's stuck workers go to the hub chat once each (hive-stalls.sh). Never stops the beacon.
-bash "$HIVE_DIR/hive-stalls.sh" >/dev/null 2>>"$HIVE_STATE/beacon.log" || true
+hive_timeout "${HIVE_BEACON_JOB_SECS:-300}" bash "$HIVE_DIR/hive-stalls.sh" >/dev/null 2>>"$HIVE_STATE/beacon.log" || true
 # Daily self-test (issue #134): once per ET day at 09:00+, on the triagemaster only: FIRE on any failed check, digest to hub chat.
-bash "$HIVE_DIR/hive-selftest.sh" --daily >/dev/null 2>>"$HIVE_STATE/beacon.log" || true
+hive_timeout "${HIVE_BEACON_JOB_SECS:-300}" bash "$HIVE_DIR/hive-selftest.sh" --daily >/dev/null 2>>"$HIVE_STATE/beacon.log" || true
 # Self-throttle sample (issue #179, zero tokens): load, heat and memory -> $HIVE_ACCT_STATE/throttled (hive-throttle.sh). Before the
 # SINGLE_ACCOUNT exit (a lone machine overheats too) and before the TM tick, which obeys the file. Never stops the beacon.
 ( HIVE_THROTTLE_LIB=1; . "$HIVE_DIR/hive-throttle.sh" && cmd_tick ) >/dev/null 2>>"$HIVE_STATE/beacon.log" || true
@@ -50,7 +50,7 @@ bash "$HIVE_DIR/hive-drill.sh" tick >/dev/null 2>>"$HIVE_STATE/beacon.log" || tr
 [ "$SINGLE_ACCOUNT" = 1 ] && exit 0
 # TM liveness tick (issue #185, zero tokens): every account writes tm-tick while its TM loop is healthy (the voice runner sends it to
 # the hub, free), then re-decides the triagemaster (hive-succession.sh --post). Never stops the beacon.
-bash "$HIVE_DIR/hive-tm-tick.sh" >/dev/null 2>>"$HIVE_STATE/beacon.log" || true
+hive_timeout "${HIVE_BEACON_JOB_SECS:-300}" bash "$HIVE_DIR/hive-tm-tick.sh" >/dev/null 2>>"$HIVE_STATE/beacon.log" || true
 log() { echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $*" >> "$HIVE_STATE/beacon.log"; }
 snap=$HIVE_ACCT_STATE/usage-snapshot.json
 [ -s "$snap" ] || { log "no usage snapshot yet (status line not run?)"; exit 1; }

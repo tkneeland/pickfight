@@ -22,8 +22,8 @@
 #   hive-msg.sh status [line]         writes msg-status.json (state running, the line, and quota: the 429 backoff's until ISO or null)
 # One listener and one supervisor per $HIVE_STATE: `listen` holds msg-listen.pid and `run` msg-run.pid (hive_pidlock); a second
 # one exits 0 at once.
-# Send budget (issue #111; ntfy.sh's free tier allows about 250 messages a day per IP): send counts this account's sends per
-# UTC day in .msg-count. Once 70% of HIVE_MSG_DAILY_MAX (default 100) is used, USAGE, HELLO and INFO are dropped (exit 4,
+# Send budget (issue #111; ntfy.sh's free tier allows about 250 messages a day per IP): send counts every ntfy send of every type, from
+# every repo and account on this machine, per UTC day in one counter (.msg-count-<day> in the state root, issue #230). Once 70% of HIVE_MSG_DAILY_MAX (default 100) is used, USAGE, HELLO and INFO are dropped (exit 4,
 # logged to beacon.log once per 30 min per type with a suppressed count), except a HELLO (the liveness signal), which still goes out every
 # HIVE_HELLO_GATE_SECS (60 min) up to HIVE_MSG_HELLO_STOP_PCT (default 100) of the budget (issue #155), so a capped `send HELLO` can return 0; CLAIM, RELEASE, ASK, ANSWER, FIRE, TM and TICK (the TM liveness fallback, at most every 20 min and only without the hub, issue #185) always go out. On HTTP 429 sends stop until now +
 # retry-after (.msg-backoff-until, exit 3, logged once); other failures are logged with their HTTP code (exit 1).
@@ -189,8 +189,8 @@ send_ntfy() {  # send_ntfy <TYPE> <text...>: the ntfy half (budget, 429 backoff)
   t=$(now)
   hive_msg_quota_until >/dev/null && return 3   # paused after a 429 (logged once, when it started)
   day=$(TZ=UTC hive_fmt "$t" +%Y-%m-%d)
-  n=$(cat "$HIVE_STATE/.msg-count" 2>/dev/null | tr -d '\r'); case $n in "$day "[0-9]*) n=${n#* };; *) n=0;; esac
-  case $n in ''|*[!0-9]*) n=0;; esac
+  # one counter per machine (issue #230): a line per ntfy send in $HIVE_MSG_COUNT_DIR/.msg-count-<UTC day>, shared by every repo and account
+  n=0; while read -r _; do n=$((n + 1)); done 2>/dev/null < "$HIVE_MSG_COUNT_DIR/.msg-count-$day"
   case $type in USAGE|HELLO|INFO)
     if [ $((n * 100)) -ge $((max * 70)) ]; then
       # Capped (issue #155). A HELLO is the liveness signal peers read (peer-silent fires at 2 h, a peer counts as live for
@@ -213,7 +213,10 @@ send_ntfy() {  # send_ntfy <TYPE> <text...>: the ntfy half (budget, 429 backoff)
          log "$type failed: HTTP 429 (daily quota); all sends paused until $(iso "$u")"; return 3;;
     *) log "$type failed: HTTP ${code:-000}"; return 1;;
   esac
-  echo "$day $((n + 1))" > "$HIVE_STATE/.msg-count"; echo "$t" > "$HIVE_STATE/.msg-last-sent"; touch "$HIVE_STATE/.msg-sent-ok"
+  # an O_APPEND write of one short line is atomic, so concurrent senders never lose a count (a read-modify-write would)
+  mkdir -p "$HIVE_MSG_COUNT_DIR" 2>/dev/null; echo x >> "$HIVE_MSG_COUNT_DIR/.msg-count-$day"
+  for u in "$HIVE_MSG_COUNT_DIR"/.msg-count-*; do [ "$u" = "$HIVE_MSG_COUNT_DIR/.msg-count-$day" ] || rm -f "$u"; done   # earlier days
+  echo "$t" > "$HIVE_STATE/.msg-last-sent"; touch "$HIVE_STATE/.msg-sent-ok"
   [ "$type" = TICK ] && echo "$t" > "$HIVE_STATE/.msg-last-tick"   # hive_tm_tick_of: our own channel tick, as peers see it
   return 0
 }

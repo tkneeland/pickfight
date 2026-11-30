@@ -200,6 +200,9 @@ if [ -z "${HIVE_STATE_DIR:-}" ] && [ ! -e "$HIVE_STATE" ] && [ -n "${LEGACY_STAT
 # (builtins only on the hot path, no mv -n, no cp -n).
 HIVE_STATE_ROOT=${HIVE_STATE_ROOT:-$HOME/.claude/hive}
 HIVE_ACCT_STATE=${HIVE_ACCT_STATE_DIR:-${HIVE_STATE_DIR:-$HIVE_STATE_ROOT/_account/$HIVE_ACCOUNT}}
+# The ntfy send counter is one per machine (issue #230; ntfy's free quota is per IP, not per repo or account): HIVE_MSG_COUNT_DIR, by
+# default the state root (HIVE_STATE_DIR when a test sets one, so tests never touch the real root). hive-msg.sh appends to .msg-count-<UTC day>.
+HIVE_MSG_COUNT_DIR=${HIVE_MSG_COUNT_DIR:-${HIVE_STATE_DIR:-$HIVE_STATE_ROOT}}
 HIVE_ACCT_FILES="usage-snapshot.json pace-tuning.conf pace-windows.csv pace-log.csv .pace-window at-mode drill-last drill.log .drill-week"
 HIVE_ACCT_FLAGS="throttled .throttle-since .throttle-pinged .throttle-healthy throttle.log"
 hive_acct_copy() { local t=$2.tmp.$$; cp -p "$1" "$t" 2>/dev/null && chmod 600 "$t" 2>/dev/null; mv -f "$t" "$2" 2>/dev/null || { rm -f "$t"; return 1; }; }
@@ -893,6 +896,24 @@ HIVE_INBOX=$HIVE_STATE/msg-inbox.log
 : "${HIVE_PEER_LIVE_SECS:=5400}"
 # hive_peer_heard <handle>: epoch of the newest inbox line of any type from <handle>; 0 when none.
 hive_peer_heard() { awk -F'|' -v p="$1" '$2 == p && $1 + 0 > m { m = $1 + 0 } END { print int(m) }' "$HIVE_INBOX" 2>/dev/null || echo 0; }
+# hive_timeout <secs> <cmd...>: runs a command (an executable path or name, not a shell function) with a time limit; exit 124 when it
+# was killed. timeout, then gtimeout, else a bash fallback (macOS ships neither): the command runs in the background, a watcher kills
+# it and its children after <secs>. The watcher's output goes to /dev/null so a $(...) around the call never waits on it. Daemon-path
+# gh calls use it (issue #230): a half-open connection after sleep otherwise hangs the beacon tick forever.
+# HIVE_TIMEOUT_FALLBACK=1 forces the bash path (tests).
+hive_timeout() {
+  local s=$1 t p w rc k; shift
+  if [ "${HIVE_TIMEOUT_FALLBACK:-0}" != 1 ]; then
+    t=$(type -P timeout 2>/dev/null || type -P gtimeout 2>/dev/null)
+    if [ -n "$t" ]; then "$t" "$s" "$@"; return $?; fi
+  fi
+  "$@" & p=$!
+  ( sleep "$s"; command -v pkill >/dev/null 2>&1 && pkill -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; : > "${TMPDIR:-/tmp}/.hive-timeout.$p" ) >/dev/null 2>&1 </dev/null & w=$!
+  wait "$p" 2>/dev/null; rc=$?
+  command -v pkill >/dev/null 2>&1 && pkill -P "$w" 2>/dev/null; kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+  k="${TMPDIR:-/tmp}/.hive-timeout.$p"; if [ -e "$k" ]; then rm -f "$k"; return 124; fi
+  return $rc
+}
 # hive_msg_quota_until: prints the epoch an ntfy 429 backoff ends ($HIVE_STATE/.msg-backoff-until, written by hive-msg.sh
 # send) while it is still ahead of now (HIVE_NOW overrides now); else exit 1.
 hive_msg_quota_until() {
@@ -934,7 +955,7 @@ hive_in_session_screen() {
 # Bash `ps` cannot walk Windows-native parents, so ask Windows for the ancestry. No-op without powershell.exe (Linux/macOS).
 hive_in_keepalive_claude() {
   local c start anc
-  c=$(head -n 1 "$HIVE_STATE/keepalive-claude.pid" 2>/dev/null | tr -d '\r[:space:]')
+  c=$(head -n 1 "$HIVE_STATE/keepalive-claude.pid" 2>/dev/null | tr -d '\r' | awk '{print $1}')   # "<pid> <ticks>" since #228
   case $c in ''|*[!0-9]*) return 1;; esac
   command -v powershell.exe >/dev/null 2>&1 || return 1
   hive_pid_alive "$c" || return 1
@@ -959,20 +980,52 @@ hive_guard() {
   echo "hive: $1 refused: this is a control-panel session (the always-on session owns AT work). Pass it on with a ticket or PR comment, or by typing into the always-on screen session." >&2
   return 1
 }
-# hive_pidlock <pidfile>: takes a pidfile lock for this shell ($$; noclobber makes the create atomic). Exit 1 when a live
-# process holds it; a stale file (dead pid) is replaced. hive_pidunlock <pidfile> removes it only while it holds our pid.
+# hive_pid_stamp <pid>: a start-time string for the process (empty when unknown), so a recycled pid (a reboot restarts msys
+# pids low) is told apart from the process that wrote a lock. ps -o lstart (macOS, Linux), else /proc/<pid>/stat field 22
+# (Linux), else the STIME column of ps -W (Git Bash). Spaces become underscores.
+hive_pid_stamp() {
+  local s st pid=$1
+  s=$(ps -o lstart= -p "$pid" 2>/dev/null | head -n 1 | tr -s ' \t\r' '___')
+  if [ -z "${s//_/}" ]; then
+    s=; st=$(cat "/proc/$pid/stat" 2>/dev/null)
+    if [ -n "$st" ]; then st=${st##*) }; set -- $st; [ $# -ge 20 ] && s=${20}; fi
+  fi
+  if [ -z "${s//_/}" ]; then s=$(ps -W 2>/dev/null | awk -v p="$pid" '$1==p||$4==p{print $7; exit}' | tr -d '\r'); fi
+  [ -z "${s//_/}" ] && s=
+  printf %s "$s"
+}
+# hive_pidlock <pidfile>: takes a pidfile lock for this shell ($$; noclobber makes the create atomic). The file holds
+# "<pid> <start stamp>". Exit 1 when a live process with that pid AND that start stamp holds it; a stale file (dead pid, or a
+# live pid with another start stamp: a recycled pid, #229) is replaced. A file with no stamp (older format, or no way to read
+# one) is judged by the pid alone. hive_pidunlock <pidfile> removes it only while it holds our pid.
 hive_pidlock() {
-  local p i
+  local p i want
+  want=$(hive_pid_stamp "$$")
   for i in 1 2; do
-    ( set -C; echo "$$" > "$1" ) 2>/dev/null && return 0
-    p=$(tr -d '\r ' 2>/dev/null < "$1")
+    ( set -C; echo "$$ $want" > "$1" ) 2>/dev/null && return 0
+    p=; read -r p _ < "$1" 2>/dev/null; p=${p%$'\r'}
     [ "$p" = "$$" ] && return 0
-    case $p in ''|*[!0-9]*) ;; *) kill -0 "$p" 2>/dev/null && return 1;; esac
+    hive_pidlock_held "$1" && return 1
     rm -f "$1"
   done
   return 1
 }
-hive_pidunlock() { [ "$(tr -d '\r ' 2>/dev/null < "$1")" = "$$" ] && rm -f "$1"; return 0; }
+# hive_pidlock_held <pidfile>: exit 0 only when the lock is held by its verified owner: the pid is alive and, when the file
+# records a start stamp and one can be read now, the stamp matches. A bare-pid file (older format) counts as held while that
+# pid is alive. Missing, garbled, dead-pid or recycled-pid locks are not held.
+hive_pidlock_held() {
+  local p have cur; p=; have=; { read -r p have < "$1"; } 2>/dev/null; p=${p%$'\r'}; have=${have%$'\r'}
+  case $p in ''|*[!0-9]*) return 1;; esac
+  kill -0 "$p" 2>/dev/null || return 1
+  [ -n "$have" ] || return 0
+  cur=$(hive_pid_stamp "$p"); [ -z "$cur" ] || [ "$cur" = "$have" ]
+}
+# hive_pidlocks_held <dir> <glob>: prints the basename of every lock file in <dir> matching <glob> (e.g. 'supervise-*.pid')
+# that hive_pidlock_held says is held, one per line, in one call (one bash fork for a caller that is not bash).
+hive_pidlocks_held() {
+  local f; for f in "$1"/$2; do [ -f "$f" ] && hive_pidlock_held "$f" && echo "${f##*/}"; done; return 0
+}
+hive_pidunlock() { local p=; read -r p _ < "$1" 2>/dev/null; p=${p%$'\r'}; [ "$p" = "$$" ] && rm -f "$1"; return 0; }
 # hive_beacon <handle>: sets b_pace (AHEAD/ON_PACE/BEHIND/BURN/UNKNOWN from pace=, empty if absent) b_age (s, 999999 if none) b_p5 b_r5 b_used b_reset (7d) b_at (ISO stamp) from the handle's newest
 # USAGE line, or from this account's own usage-snapshot.json. Percent values are floored and empty when unknown ("?", or a
 # 1970 reset). The age is from at= (when the snapshot was taken) when present. Run hive_usage_backfill first so a machine
@@ -1002,14 +1055,15 @@ EOT
   case $r7 in 1970-01-01*|'') p7=""; r7="";; esac
   b_used=$p7; b_reset=$r7
 }
-# hive_send_count <handle>: "<n> <max>", the newest daily send count of the account (issue #34). This account: .msg-count (UTC
-# day) and HIVE_MSG_DAILY_MAX; a peer: the suffix its last message carried (hive-msg.sh strip_sends, .msg-sends-<handle>).
+# hive_send_count <handle>: "<n> <max>", the newest daily send count of the account (issue #34). This account: the machine's .msg-count-<UTC
+# day> and HIVE_MSG_DAILY_MAX; a peer: the suffix its last message carried (hive-msg.sh strip_sends, .msg-sends-<handle>).
 # Empty when unknown or recorded on an earlier UTC day (the count restarts every day).
 hive_send_count() {
   local t n mx day today; today=$(TZ=UTC hive_fmt "$(date -u +%s)" +%Y-%m-%d)
   if [ "$1" = "$HIVE_ACCOUNT" ]; then
-    { read -r day n; } 2>/dev/null < "$HIVE_STATE/.msg-count"; mx=${HIVE_MSG_DAILY_MAX:-100}
-    [ "${day//$'\r'/}" = "$today" ] || return 0
+    n=0; mx=${HIVE_MSG_DAILY_MAX:-100}
+    while read -r day; do n=$((n + 1)); done 2>/dev/null < "$HIVE_MSG_COUNT_DIR/.msg-count-$today"
+    [ "$n" -gt 0 ] || return 0   # the machine-wide count (issue #230), every account and repo
   else
     { read -r t n mx; } 2>/dev/null < "$HIVE_STATE/.msg-sends-$1"; t=${t//$'\r'/}
     case $t in ''|*[!0-9]*) return 0;; esac
