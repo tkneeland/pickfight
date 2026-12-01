@@ -27,7 +27,10 @@ powershell -ExecutionPolicy Bypass -File tools\agents\windows\hive-stop.ps1   -A
   private channel after an hour with no other send, a wake line when a peer goes silent). It needs `msg.conf` in the state folder (`hive-msg.sh init`, then
   share the topic out of band). It fills the inbox the other accounts' beacons are read from.
 - `hive-supervise.sh voice` keeps the hub voice runner (`hive-voice.mjs`) alive. It runs only when the state folder's
-  `hub.conf` holds `HUB_URL` and `HUB_VOICE_TOKEN` (never commit that file), and exits at once otherwise.
+  `hub.conf` holds `HUB_URL` and `HUB_VOICE_TOKEN` (never commit that file), and exits at once otherwise. One runner per
+  account per machine (#239): the first voice supervisor of the account, from any game checkout, holds
+  `~/.claude/hive/_account/<handle>/voice-runner.pid`; another game's stands by (`voice-status.json` says `standby`) and
+  takes over when that one stops. The one runner serves every game's state folder.
 - `hive-stop.ps1` kills the supervisors and sweeps any leftover watcher started from this repo's scripts; another game's
   hive on the same machine keeps running.
 - In `SINGLE_ACCOUNT` (and `PRIVATE`) mode the `beacon` and `msg` supervisors exit at once: there is no channel.

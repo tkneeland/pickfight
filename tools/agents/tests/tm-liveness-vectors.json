@@ -1,5 +1,5 @@
 {
-  "about": "Shared vectors for the triagemaster rule (issue #185). Run by tests/tm-liveness.sh (hive-tm-liveness.sh) and hub/test/tmliveness.test.ts (tmliveness.ts): both must give the same holder and reason. Times are relative to now: heardAgo/tickAgo seconds before now (null = never), stopIn seconds until its 5h or weekly stop lifts (0 = not at a stop). The queue holds only accounts that are in, best first.",
+  "about": "Shared vectors for the triagemaster rule (issue #185). Run by tests/tm-liveness.sh (hive-tm-liveness.sh) and hub/test/tmliveness.test.ts (tmliveness.ts): both must give the same holder and reason. Times are relative to now: heardAgo/tickAgo seconds before now (null = never), stopIn seconds until its 5h or weekly stop lifts (0 = not at a stop), noAccess true = its beacon says repo_access=0 (#242; absent = no fact, eligible). The queue holds only accounts that are in, best first.",
   "now": 2000000000,
   "cases": [
     {"name": "11-28: the first account went dark at 5:22 PM; 3h later the ticking account holds the role, not the dead one", "issue": 185,
@@ -107,6 +107,18 @@
      "queue": [{"handle": "bob", "heardAgo": 60, "tickAgo": 60, "stopIn": 0},
                {"handle": "alice", "heardAgo": 60, "tickAgo": 2400, "stopIn": 0}],
      "want": {"holder": "bob", "reason": "leased"}},
+    {"name": "#242: the first account is leased but its beacon says repo_access=0: not eligible, the role goes to the next one", "issue": 242,
+     "queue": [{"handle": "alice", "heardAgo": 60, "tickAgo": 60, "stopIn": 0, "noAccess": true},
+               {"handle": "bob", "heardAgo": 60, "tickAgo": 60, "stopIn": 0}],
+     "want": {"holder": "bob", "reason": "leased"}},
+    {"name": "#242: an account with no repo-access fact (an old install) stays eligible", "issue": 242,
+     "queue": [{"handle": "alice", "heardAgo": 60, "tickAgo": 60, "stopIn": 0},
+               {"handle": "bob", "heardAgo": 60, "tickAgo": 60, "stopIn": 0}],
+     "want": {"holder": "alice", "reason": "leased"}},
+    {"name": "#242: nobody with access is eligible: the first eligible rule falls to the stop and queue-head rules, access-less or not", "issue": 242,
+     "queue": [{"handle": "alice", "heardAgo": 60, "tickAgo": 60, "stopIn": 0, "noAccess": true},
+               {"handle": "bob", "heardAgo": 60, "tickAgo": null, "stopIn": 0, "noAccess": true}],
+     "want": {"holder": "alice", "reason": "queue-head"}},
     {"name": "no accounts in", "issue": 185,
      "queue": [],
      "want": {"holder": null, "reason": "none"}}

@@ -22,6 +22,8 @@
 # bo=<kind>@<since>,... while a daemon's supervisor is crash-loop backing off for more than BACKOFF_SHOW_SECS (default 180; issue #219): the
 # kinds and the epoch each backoff began (windows/hive-supervise.sh writes $HIVE_STATE/backoff-<kind> "<since> <until>"); omitted otherwise.
 # The hub shows amber, and red once it has lasted 30 min. A change of the kind set makes a beacon due; the last sent value is in .usage-bo-sent.
+# repo_access=1|0 (issue #242): 1 when this account reads STUDIO_REPO and pushes to every stacked repo, 0 when not (cached an hour, same checks as
+# hive-tm-check.sh); omitted when unknown or without STUDIO_REPO. A change makes a beacon due; the last sent value is in .usage-access-sent.
 # Fork budget (issue #338): a process spawn costs 6-20 s per call on Git Bash, so this script avoids $(...) in the gate, parses
 # the snapshot with one jq call, and gets the pace state and last window from one hive-pace.sh process; its output is unchanged.
 _s=$0; case $_s in */*) _s=${_s%/*};; *) _s=.;; esac
@@ -93,6 +95,10 @@ for _f in "$HIVE_STATE"/backoff-*; do
   _bk=${_f##*/backoff-}; bo="${bo:+$bo,}$_bk@$_bs"
 done
 [ -r "$HIVE_STATE/.usage-bo-sent" ] && read -r lbo < "$HIVE_STATE/.usage-bo-sent"
+# repo access (issue #242): repo_access=1|0 = this account reads STUDIO_REPO and pushes to every stacked repo (hive_repo_access: cached
+# an hour, so it costs a few gh calls per hour); the one TM rule treats 0 as not eligible. Omitted when unknown. A change makes a beacon due.
+ra=""; lra=""; hive_repo_access "$t" 2>>"$HIVE_STATE/beacon.log" || true; ra=$ra_v
+[ -r "$HIVE_STATE/.usage-access-sent" ] && read -r lra < "$HIVE_STATE/.usage-access-sent"
 # num <var>: a non-number becomes 0 (no subshell)
 num() { eval "case \${$1:-} in ''|*[!0-9]*) $1=0;; esac"; }
 num lt; num l5; num l7; num lr
@@ -107,6 +113,7 @@ due=0
 [ "$drill" != "$ldrill" ] && due=1
 [ "$tmc" != "$ltmc" ] && due=1
 [ "$bo" != "$lbo" ] && due=1
+[ "$ra" != "$lra" ] && due=1
 if [ $due = 0 ]; then
   absdiff "$p5" "$l5"; [ "$D" -ge 5 ] && due=1
   absdiff "$p7" "$l7"; [ "$D" -ge 5 ] && due=1
@@ -130,9 +137,11 @@ hive_tm_mode; msg="$msg tmaker=$tm_mode"
 [ -n "$drill" ] && msg="$msg drill=$drill"
 [ -n "$tmc" ] && msg="$msg tmcrash=$tmc"
 [ -n "$bo" ] && msg="$msg bo=$bo"
+[ -n "$ra" ] && msg="$msg repo_access=$ra"
 # hive-msg.sh logs its own failures (budget drop, 429 backoff, HTTP code) to beacon.log
 bash "$HIVE_DIR/hive-msg.sh" send USAGE "$msg" >/dev/null 2>>"$HIVE_STATE/beacon.log" || exit 1
 echo "$t $p5 $p7 $r5 $agents $thr" > "$last"
 echo "$drill" > "$HIVE_STATE/.usage-drill-sent"
 echo "$tmc" > "$HIVE_STATE/.usage-tmcrash-sent"
 echo "$bo" > "$HIVE_STATE/.usage-bo-sent"
+echo "$ra" > "$HIVE_STATE/.usage-access-sent"

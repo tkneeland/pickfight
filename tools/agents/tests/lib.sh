@@ -46,6 +46,11 @@ DISCORD_BUGS_CHANNEL=$HIVE_FIX_BUGS
 DISCORD_DEV_CHANNEL=$HIVE_FIX_DEV
 EOF
   [ -n "$extra" ] && printf "%s\n" "$extra" >> "$d/hive.conf"
+  # Windows: hive-join.sh launches a detached powershell hive-start.ps1, which registers REAL scheduled tasks ("hive AT session
+  # (repo, bob)") that re-launch supervisors from the fixture dir every few minutes after the test is gone (issue #243). Fixtures
+  # get no-op powershell/schtasks first on PATH; a test that wants to see the call puts its own stub ahead of this one.
+  mkdir -p "$1/pwstub"; for h in powershell powershell.exe schtasks schtasks.exe; do printf '#!/bin/bash\nexit 0\n' > "$1/pwstub/$h"; chmod +x "$1/pwstub/$h"; done
+  export PATH="$1/pwstub:$PATH"
   export HIVE_CONF=$d/hive.conf
   AG=$d/tools/agents
 }
@@ -84,12 +89,46 @@ hive_kill_deep() { local q i=0 k; q=("$1")   # breadth-first over an array, flat
     for k in $(hive_kids "${q[$i]}"); do q[${#q[@]}]=$k; done
     kill "${q[$i]}" 2>/dev/null; i=$((i + 1))
   done; return 0; }
+# hive_pids_matching <fixed string>: pids whose command line contains the string (never this shell). A supervisor a test starts
+# detached (hive-join.sh's nohup, parent 1) is in no job table and no pid list, but its command line names the fixture dir
+# (issue #243). /proc where it exists (Linux, Git Bash), else ps.
+# One `ps` spawn, not one per /proc entry (a spawn is ~30 ms on Git Bash). Cygwin/MSYS ps has no -o pid=,command=: `ps -ef`
+# is "uid pid ppid tty stime command", so its pid is field 2; elsewhere `ps -A -o pid=,ppid=,args=` is "pid ppid args".
+hive_pids_matching() { hive_pids_grep F "$1"; }
+hive_pids_grep() { local mode=$1 pat=$2 p q line a   # hive_pids_grep F|E <pattern>: pids whose ps line matches (no spawn per line)
+  if [ -e /proc/self/ppid ]; then ps -ef 2>/dev/null | tr -d '\r' | while read -r a p q line; do { [ "$mode" = E ] && [ "$q" = "$$" ]; } || hive_ps_hit "$p" "$line"; done
+  else ps -A -o pid=,ppid=,args= 2>/dev/null | while read -r p q line; do { [ "$mode" = E ] && [ "$q" = "$$" ]; } || hive_ps_hit "$p" "$line"; done; fi; return 0; }
+hive_ps_hit() { case $1 in ''|*[!0-9]*|"$$") return 0;; esac
+  if [ "$mode" = F ]; then case $2 in *"$pat"*) echo "$1";; esac; else [[ $2 =~ $pat ]] && echo "$1"; fi; return 0; }
+# hive_ps_pairs: "pid ppid" per process, one ps spawn (the walk below is pure bash: hive_kids spawns a tr per /proc entry, which
+# is minutes on a Git Bash box with a few hundred processes)
+hive_ps_pairs() {
+  if [ -e /proc/self/ppid ]; then ps -ef 2>/dev/null | tr -d '\r' | while read -r a p q b; do case $p$q in ''|*[!0-9]*) ;; *) echo "$p $q";; esac; done
+  else ps -A -o pid=,ppid= 2>/dev/null; fi; return 0; }
+# hive_sweep <fixed string>: kill every process whose command line contains the string AND everything below it (descendants are
+# collected before anything dies, the matching supervisors go first so they cannot respawn). Never kills this shell. Repeats up
+# to 5 times until nothing matches: hive-join.sh on Windows launches a detached powershell hive-start.ps1 that starts the
+# supervisors a few seconds LATER, so one pass can run before they exist. Git Bash: /bin/kill -f ends native (non-MSYS) processes.
+hive_sweep() { local m set p q ch pairs i round
+  # refuse a pattern that could match unrelated processes: empty, short, or a bare directory path (a wrong TMPDIR once would kill the box)
+  case $1 in */) return 1;; esac; [ "${#1}" -ge 8 ] || return 1
+  for round in 1 2 3 4 5; do
+    m=$(hive_pids_matching "$1"); [ -n "$m" ] || { [ "$round" -gt 1 ] && sleep 1 && m=$(hive_pids_matching "$1"); [ -n "$m" ] || return 0; }
+    pairs=$(hive_ps_pairs); set=" $(echo $m) "; ch=1
+    while [ "$ch" = 1 ]; do ch=0
+      while read -r p q; do case $set in *" $q "*) case $set in *" $p "*) ;; *) set="$set$p "; ch=1;; esac;; esac; done <<< "$pairs"
+    done
+    set=${set/ $$ / }
+    for i in 1 2; do kill $m 2>/dev/null; kill $set 2>/dev/null; sleep 0.3; done
+    if [ -x /bin/kill ] && [ "$HIVE_TEST_WIN" = 1 ]; then /bin/kill -f $set 2>/dev/null; else kill -9 $set 2>/dev/null; fi
+  done; return 0; }
 HIVE_TEST_PIDS=""   # a test may append pids it wants killed on exit
 hive_test_cleanup() { local p
   trap - EXIT INT TERM
   [ -n "${HIVE_WD:-}" ] && kill "$HIVE_WD" 2>/dev/null
   for p in $(jobs -p) $HIVE_TEST_PIDS; do hive_kill_tree "$p"; done
-  [ -n "${T:-}" ] && rm -rf "$T"; return 0; }
+  # sweep by the unique dir NAME, not the path: Git Bash children show the same dir as C:/Users/.. or /cygdrive/c/.. (issue #243)
+  [ -n "${T:-}" ] && { hive_sweep "${T##*/}" >/dev/null; rm -rf "$T"; }; return 0; }
 hive_test_guard() {  # hive_test_guard [seconds]: arm the watchdog and the traps
   # default 240 s; 900 s on Git Bash (spawns are ~10x slower, hive-failover.sh alone takes 245-270 s on a loaded box, issue #412)
   local parent=$$ max=${1:-${HIVE_TEST_MAX:-$([ "$HIVE_TEST_WIN" = 1 ] && echo 900 || echo 240)}}

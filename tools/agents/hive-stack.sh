@@ -60,6 +60,7 @@ has_hive() {
 # "<p>\t<n>\t<title>" (p: 1-4 for critical, high, medium, low; unlabelled counts as medium; the old p1, p2, p3 map to high, medium, low until #132 retires them) for each ready ticket this account may take in a repo, best first
 ready_in() {
   local repo=$1 me; me=$(lc "$HIVE_ACCOUNT")
+  local rc=0; hive_can_assign "$repo" "$HIVE_ACCOUNT" || rc=$?; [ $rc = 1 ] && return 0   # no repo access: GitHub would drop the assignee (#225)
   local q='[.[] | {n: .number, t: .title, a: [.assignees[].login | ascii_downcase], p: ([.labels[].name] | if index("critical") then 1 elif (index("high") or index("p1")) then 2 elif (index("low") or index("p3")) and ((index("medium") or index("p2")) | not) then 4 else 3 end)}]'
   local all; all=$(gh issue list -R "$repo" -s open -l ready-for-agent -L 100 --json number,title,assignees,labels -q "$q" 2>/dev/null) || return 1
   if has_hive "$repo"; then
@@ -136,7 +137,7 @@ EOT
     who=$(gh issue view "$n" -R "$repo" --json assignees -q '[.assignees[].login] | join(" ")' 2>/dev/null) || { echo "cannot read $repo#$n" >&2; exit 2; }
     for a in $who; do [ "$(lc "$a")" = "$(lc "$HIVE_ACCOUNT")" ] || { echo "$repo#$n is assigned to $a" >&2; exit 1; }; done
     claimed_by_other "$repo" "$n" && { echo "$repo#$n was claimed by someone else in the last 24h" >&2; exit 1; }
-    gh issue edit "$n" -R "$repo" --add-assignee "$HIVE_ACCOUNT" >/dev/null || exit 2
+    hive_assign "$repo" "$n" "$HIVE_ACCOUNT" || exit 2
     gh issue comment "$n" -R "$repo" --body "[CLAIM] $HIVE_ACCOUNT (project stack: $repo ranks above ${REPO:-this game})" >/dev/null || exit 2
     echo "claimed $repo#$n" ;;
   checkout)

@@ -82,8 +82,7 @@ if [ "$cmd" = order ]; then
       hive_is_out "$known" && refuse "$known is switched out in the hub and takes no tickets"
       ij=$(issue_json "$n") || refuse "could not read #$n on GitHub"
       printf '%s' "$ij" | jq -e '(.pull_request | not) and .state == "open"' >/dev/null || refuse "#$n is not an open issue (a PR or a closed one cannot be assigned)"
-      gh issue edit "$n" --repo "$REPO" --add-assignee "$known" >/dev/null 2>&1 || refuse "GitHub would not assign #$n to $known"
-      ij=$(issue_json "$n") && printf '%s' "$ij" | jq -e --arg h "$known" 'any(.assignees[]; .login | ascii_downcase == ($h | ascii_downcase))' >/dev/null || refuse "assigning #$n to $known did not take effect"
+      am=$(hive_assign "$REPO" "$n" "$known" 2>&1) || refuse "$am"
       record_assign "$n" "$known" "ordered from the hub chat" ordered
       echo "OK: assigned #$n to $known"; exit 0;;
     release)
@@ -184,7 +183,7 @@ if [ "${HIVE_TM_TAKEBACK:-1}" = 1 ] && [ "$TRACKER" = github ] && [ "$PRIVATE" !
         | select(any(.assignees[]; .login == $h)) | select(. as $i | ($skip | contains(" \($i.number) ")) | not) | .number'); do
       hive_ticket_in_progress "$n" "$ptk" && continue
       awk -F'|' -v n="$n" -v h="$h" '$2 == n && $3 == h { f = 1 } END { exit !f }' "$TAKEN" && continue
-      gh issue edit "$n" --repo "$REPO" --remove-assignee "$h" --add-assignee "$HIVE_ACCOUNT" >/dev/null 2>&1 || continue
+      hive_assign "$REPO" "$n" "$HIVE_ACCOUNT" "$h" >/dev/null 2>&1 || continue
       printf '%s|%s|%s\n' "$t" "$n" "$h" >> "$TAKEN"
       gh issue comment "$n" --repo "$REPO" --body "Taken back by the triagemaster ($HIVE_ACCOUNT): @$h has been at 100% of its weekly usage for ${hrs}h, so it cannot start this before its reset, and nothing was started (no branch or PR). The triagemaster works it now. The owner can hand it back after the reset; it will not be taken again." >/dev/null 2>&1 || true
       printf '%s|%s|%s|%s\n' "$t" "$n" "$HIVE_ACCOUNT" "taken back from $h: at 100% weekly for ${hrs}h, nothing started" >> "$DECISIONS"
@@ -212,12 +211,13 @@ while IFS='|' read -r n cr urgent blk title; do
   elif [ $waited -lt $(( TM_NUDGE_MINUTES * 60 )) ]; then reason="waiting for a taker: $(( waited / 60 ))m of the ${TM_NUDGE_MINUTES}m nudge window"
   elif [ -n "$lf" ] && [ $(( t - lf )) -lt 600 ]; then reason="assigning failed $(( (t - lf) / 60 ))m ago; retrying after a 10 minute backoff"
   else
-    pick=""; tried=0
+    pick=""; tried=0; noacc=""
     while IFS='|' read -r ra used q h; do   # the next candidate on a failed assignment; in its quiet hours only critical and high
       [ -n "$h" ] || continue
       [ "$q" = 1 ] && [ "$urgent" != true ] && continue
-      tried=1
-      if gh issue edit "$n" --repo "$REPO" --add-assignee "$h" >/dev/null 2>&1; then pick=$h; break; fi
+      arc=0; am=$(hive_assign "$REPO" "$n" "$h" 2>&1) || arc=$?
+      if [ $arc = 0 ]; then tried=1; pick=$h; break; fi
+      if [ $arc = 3 ]; then noacc="$noacc $h"; else tried=1; fi   # no repo access: skipped, the next candidate gets it
     done <<EOC
 $cand
 EOC
@@ -227,6 +227,7 @@ EOC
       continue   # assigned: no longer waiting
     fi
     if [ $tried = 1 ]; then reason="assigning failed on every candidate; retrying after a 10 minute backoff"; echo "$n|$t" >> "$FAILS"
+    elif [ -n "$noacc" ]; then reason="no taker: no repo access for${noacc} (add them as collaborators), so #$n was not assigned; no other account has headroom"
     elif [ -n "$cand" ]; then reason="no taker for $(( waited / 60 ))m; the accounts with headroom are in their quiet hours and it is not critical or high"
     else reason="no taker for $(( waited / 60 ))m and no account has headroom:${skips:- none in this hive}"; fi
   fi

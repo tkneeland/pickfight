@@ -575,7 +575,8 @@ hive_tm_stop() {
 }
 # hive_tm_facts [except]: (TM_INCUMBENT, when set, adds the incumbent fact, #214) the facts hive-tm-liveness.sh decides on, one per line: now, the live takeover, then one "acct" line per
 # account that is in, queue order (hive_queue): heard (hive_tm_heard), tick (hive_tm_tick_of), stop (hive_tm_stop). An account
-# named in [except] is left out (hive-succession.sh's partition rule asks "who would hold it without me?"). Throttling is not a
+# named in [except] is left out (hive-succession.sh's partition rule asks "who would hold it without me?"). An account's last
+# field is its beacon's repo_access (#242; 1 when it carries none). Throttling is not a
 # fact here: a throttled machine (#179) stops ticking (hive-tm-tick.sh), and the hub cannot see a peer's throttle either.
 hive_tm_facts() {
   local h hd tk to; echo "now $(date +%s)"
@@ -585,7 +586,7 @@ hive_tm_facts() {
     [ "$h" = "${1:-}" ] && continue
     hd=$(hive_tm_heard "$h"); tk=$(hive_tm_tick_of "$h")
     hive_tm_stop "$h"
-    echo "acct $h ${hd/#0/-} ${tk/#0/-} $v_free 0"
+    echo "acct $h ${hd/#0/-} ${tk/#0/-} $v_free 0 ${b_access:-1}"   # b_access (#242): 0 = its beacon says no repo access; no fact = 1
   done
 }
 # hive_tm_eval [except]: runs the one rule; sets tm_holder (empty for none) and tm_reason (takeover|leased|eligible|soonest-free|queue-head|none)
@@ -595,10 +596,11 @@ hive_tm_eval() {
   return 0
 }
 # hive_viable <handle>: the account is ELIGIBLE for the role (hive.md "TM liveness"): heard (message or tick) within TM_HEARD_SECS
-# and not at its own 5h or weekly stop. Sets v_free like hive_tm_stop (0 = no stop). The role itself also needs a lease (hive_tm_eval).
+# and not at its own 5h or weekly stop and its beacon does not say repo_access=0 (#242; no field = viable). Sets v_free like hive_tm_stop (0 = no stop). The role itself also needs a lease (hive_tm_eval).
 hive_viable() {
   local hd tk now; now=$(date +%s)
   hive_tm_stop "$1" && return 1
+  [ "$b_access" = 0 ] && return 1   # (#242) its beacon says it cannot read the studio repo or push to a stacked repo
   hd=$(hive_tm_heard "$1"); tk=$(hive_tm_tick_of "$1"); [ "$tk" -gt "$hd" ] && hd=$tk
   [ "$hd" -gt 0 ] && [ $(( now - hd )) -le "$TM_HEARD_SECS" ]
 }
@@ -1031,8 +1033,9 @@ hive_pidunlock() { local p=; read -r p _ < "$1" 2>/dev/null; p=${p%$'\r'}; [ "$p
 # 1970 reset). The age is from at= (when the snapshot was taken) when present. Run hive_usage_backfill first so a machine
 # that was off does not decide on an empty or stale inbox.
 hive_beacon() {
-  local line rest ts e w p7 r7; b_pace=""; b_age=999999; b_p5=""; b_r5=""; b_used=""; b_reset=""; b_at=""
+  local line rest ts e w p7 r7; b_pace=""; b_age=999999; b_p5=""; b_r5=""; b_used=""; b_reset=""; b_at=""; b_access=""
   if [ "$1" = "$HIVE_ACCOUNT" ]; then
+    hive_repo_access_read; b_access=$ra_v   # (#242) this account's own repo-access fact, from its cache
     local snap=$HIVE_ACCT_STATE/usage-snapshot.json; [ -s "$snap" ] || return 0
     e=$(hive_mtime "$snap") || return 0
     rest=$(jq -r '"\(.rate_limits.five_hour.used_percentage // "?"|if type=="number" then floor else . end)% \(.rate_limits.seven_day.used_percentage // "?"|if type=="number" then floor else . end)% \(.rate_limits.seven_day.resets_at // 0|floor|todate) r5=\(.rate_limits.five_hour.resets_at // 0|floor|todate)"' "$snap" 2>/dev/null) || return 0
@@ -1048,6 +1051,9 @@ $rest
 EOT
   b_p5=${b_p5%\%}; b_p5=${b_p5%.*}; p7=${p7%\%}; p7=${p7%.*}
   case $rest in *" pace="*) b_pace=${rest#* pace=}; b_pace=${b_pace%% *};; esac
+  if [ "$1" != "$HIVE_ACCOUNT" ]; then   # (#242) a peer's repo_access=0|1 (absent from an old install: no fact, still viable)
+    case $rest in *" repo_access="*) b_access=${rest#* repo_access=}; b_access=${b_access%% *}; case $b_access in 0|1) ;; *) b_access="";; esac;; esac
+  fi
   b_r5=$(echo "$rest" | sed -n 's/.*r5=\([0-9TZ:-]*\).*/\1/p')
   case $b_p5 in ''|*[!0-9]*) b_p5="";; esac
   case $b_r5 in 1970-01-01*) b_p5=""; b_r5="";; esac
@@ -1221,6 +1227,49 @@ hive_session_idle() {
 hive_file_age() { local m; m=$(hive_mtime "$1" 2>/dev/null); [ -n "$m" ] && echo $(( $(date +%s) - m )) || echo 999999; }
 # hive_stack_repos: the studio's stacked repos (hive-stack.sh list), one per line
 hive_stack_repos() { bash "$HIVE_DIR/hive-stack.sh" list 2>/dev/null | tr -d '\r'; }
+# hive_repo_access_read: sets ra_v from the cached repo-access fact ($HIVE_STATE/.repo-access, "<epoch> <0|1>"), whatever its age: 1 reads
+# STUDIO_REPO and pushes to every stacked repo, 0 does not, empty = never computed (builtins only, no fork). Issue #242.
+hive_repo_access_read() {
+  local t=""; ra_v=""; ra_t=0
+  { read -r t ra_v; } 2>/dev/null < "$HIVE_STATE/.repo-access" || true
+  case $t in ''|*[!0-9]*) ra_v=""; return 0;; esac
+  ra_t=$t; case $ra_v in 0|1) ;; *) ra_v="";; esac
+}
+# hive_repo_access [now]: sets ra_v like hive_repo_access_read, recomputing when the cache is older than HIVE_ACCESS_TTL_SECS (default
+# 3600; the same checks as hive-tm-check.sh 5b, zero tokens): 0 when gh answers 404/403 for STUDIO_REPO or a stacked repo, or says
+# permissions.push=false for a stacked repo (the studio repo only needs read); 1 when every repo answers; any other gh error (a network
+# blip) is not judged and keeps the last value. Empty without STUDIO_REPO or gh. Issue #242: the beacon publishes it (repo_access=) and
+# the one TM rule treats 0 as not eligible, so the role never rests on an account that fails tm-check.
+hive_repo_access() {
+  local now=${1:-} r out rc lo stack v=1 unk=0
+  ra_v=""; [ -n "$STUDIO_REPO" ] || return 0
+  [ -n "$now" ] || now=$(date +%s)
+  hive_repo_access_read
+  [ -n "$ra_v" ] && [ $(( now - ra_t )) -lt "${HIVE_ACCESS_TTL_SECS:-3600}" ] && return 0
+  command -v gh >/dev/null 2>&1 || return 0
+  # both calls run under hive_timeout (a half-open connection must not hang the beacon tick); a timeout (124) is a blip, not no-access
+  stack=$(hive_timeout "${HIVE_GH_TIMEOUT:-30}" bash "$HIVE_DIR/hive-stack.sh" list 2>/dev/null </dev/null | tr -d '\r'; exit "${PIPESTATUS[0]}"); rc=$?
+  [ "$rc" = 124 ] && { unk=1; stack=""; }
+  while read -r r; do
+    [ -z "$r" ] && continue
+    out=$(hive_timeout "${HIVE_GH_TIMEOUT:-30}" gh api "repos/$r" -q .permissions.push 2>&1 </dev/null); rc=$?
+    if [ "$rc" != 0 ]; then
+      # a rate-limit 403 (primary or secondary) says nothing about access: a blip
+      lo=$(printf '%s' "$out" | tr 'A-Z' 'a-z')
+      case $lo in
+        *"rate limit"*) unk=1;;
+        *"not found"*|*"http 404"*|*"http 403"*) v=0;;
+        *) unk=1;;
+      esac
+    elif [ "$r" != "$STUDIO_REPO" ] && [ "$out" = false ]; then v=0; fi
+  done <<EOT
+$STUDIO_REPO
+$stack
+EOT
+  # a blip with no no-access answer keeps the last value (and its age, so the next beacon tries again)
+  if [ "$v" = 1 ] && [ "$unk" = 1 ]; then return 0; fi
+  ra_v=$v; ra_t=$now; echo "$now $v" > "$HIVE_STATE/.repo-access" 2>/dev/null || true
+}
 # hive_automerger_screen <owner/repo>: the screen name hive-watchdog.sh gives that repo's automerger on this account
 hive_automerger_screen() { printf 'hive-automerge-%s-%s' "${1#*/}" "$HIVE_ACCOUNT"; }
 # hive_automerger_up <owner/repo>: 0 its automerger screen is running, 1 it is not, 2 cannot tell (Windows, or no `screen`).
@@ -1299,3 +1348,31 @@ hive_tm_crashloop() {
 }
 # hive_tm_paused: the headless TM session is deliberately held (hive-at-headless.sh's at-headless.pause)
 hive_tm_paused() { [ -f "${HIVE_PAUSE_FILE:-$HOME/.claude/hive/at-headless.pause}" ]; }
+# hive_can_assign <owner/repo> <handle> (#225): can GitHub assign this handle on that repo? `gh issue edit --add-assignee` exits 0 and
+# silently drops an assignee without repo access, so ask the collaborators API first (204 yes, 404 no). Returns 0 yes, 1 no (a
+# definite 404), 2 unknown (network or API error, no permission to ask: never read as "no access"; hive_assign's post-check
+# still catches a dropped assignee). Definite answers are cached HIVE_ASSIGN_CACHE_SECS (default 300) in $HIVE_STATE.
+hive_can_assign() {
+  local r=$1 h=$2 f v out
+  f="$HIVE_STATE/.can-assign.$(printf '%s.%s' "${r/\//__}" "$h" | tr '[:upper:]' '[:lower:]')"
+  if [ -f "$f" ] && [ "$(hive_file_age "$f")" -lt "${HIVE_ASSIGN_CACHE_SECS:-300}" ] && read -r v < "$f" 2>/dev/null; then
+    case $v in yes) return 0;; no) return 1;; esac
+  fi
+  if out=$(gh api "repos/$r/collaborators/$h" 2>&1 </dev/null); then v=yes
+  else case $out in *"HTTP 404"*|*"Not Found"*) v=no;; *) return 2;; esac; fi
+  echo "$v" > "$f" 2>/dev/null
+  [ "$v" = yes ]
+}
+# hive_assign <owner/repo> <n> <handle> [remove-handle] (#225): assign, then verify the handle is among the issue's assignees.
+# Returns 0 assigned; 1 gh refused; 2 gh said OK but the assignee was dropped (no repo access); 3 known to have no repo access
+# (nothing was changed). Prints the reason on stderr.
+hive_assign() {
+  local r=$1 n=$2 h=$3 rm=${4:-} rc
+  rc=0; hive_can_assign "$r" "$h" || rc=$?
+  [ $rc = 1 ] && { echo "$h has no repo access to $r, so #$n cannot be assigned to it" >&2; return 3; }
+  if [ -n "$rm" ]; then gh issue edit "$n" -R "$r" --remove-assignee "$rm" --add-assignee "$h" >/dev/null 2>&1
+  else gh issue edit "$n" -R "$r" --add-assignee "$h" >/dev/null 2>&1; fi || { echo "GitHub would not assign #$n to $h" >&2; return 1; }
+  gh api "repos/$r/issues/$n" 2>/dev/null </dev/null | jq -e --arg h "$h" 'any(.assignees[]?; .login | ascii_downcase == ($h | ascii_downcase))' >/dev/null 2>&1 ||
+    { echo "assigning #$n to $h did not take effect (GitHub dropped the assignee silently: no repo access?)" >&2; return 2; }
+  return 0
+}

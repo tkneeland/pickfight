@@ -45,6 +45,27 @@ if [ "$SINGLE_ACCOUNT" != 1 ]; then
   fi
 fi
 
+# 1c. Stale sibling checkouts (issue #239). Every game checkout of this account on this machine runs its own supervisors, and
+#     ONE of them runs the account's hub runner for all of them; a checkout whose hive tooling differs from this one (an older
+#     hive-voice.mjs with no tick relay, a supervisor without the one-runner lock) can hold the hub slot and lose the TM tick.
+#     Each state dir's `checkout` file (hive-join.sh) names its tools/agents folder; the state dirs are this one's siblings
+#     (<hive>/<owner__repo>/<handle>, as hive-voice.mjs's projectDirs). Line endings are ignored. WARN only.
+same_text() { [ "$(printf '%s' "$1" | tr -d '\r')" = "$(printf '%s' "$2" | tr -d '\r')" ]; }
+same_file() { [ ! -e "$1" ] && [ ! -e "$2" ] && return 0; [ -f "$1" ] && [ -f "$2" ] && same_text "$(cat "$1")" "$(cat "$2")"; }
+mf_ver() { sed -n 's/^# claude-hive //p' "$1/MANIFEST" 2>/dev/null | head -n 1; }
+sroot=${HIVE_STATE%/*}; sroot=${sroot%/*}
+for cf in "$sroot"/*__*/"$HIVE_ACCOUNT"/checkout; do
+  [ -f "$cf" ] || continue
+  co=$(head -n 1 "$cf" 2>/dev/null); co=${co%$'\r'}
+  [ -d "$co" ] && [ ! "$co" -ef "$HIVE_DIR" ] || continue
+  diff=""
+  for f in hive-voice.mjs windows/hive-supervise.sh; do same_file "$HIVE_DIR/$f" "$co/$f" || diff="$diff $f"; done
+  [ -f "$HIVE_DIR/MANIFEST" ] && [ -f "$co/MANIFEST" ] && ! same_text "$(grep -v '^#' "$HIVE_DIR/MANIFEST")" "$(grep -v '^#' "$co/MANIFEST")" && diff="$diff MANIFEST"
+  [ -n "$diff" ] || continue
+  v=$(mf_ver "$co"); vh=$(mf_ver "$HIVE_DIR")
+  say WARN "sibling checkout ${co%/tools/agents} runs different hive tooling than this one (differs: ${diff# }${v:+; there claude-hive $v}${vh:+, here $vh}): update it (git -C ${co%/tools/agents} pull, or re-install the hive) and restart its supervisors, or its stale hub runner can hold this account's hub slot and drop the TM tick"
+done
+
 # 2. AT mode (rule 1), ticket-maker mode (rule 11), worker target (rule 2).
 mode=$(bash "$HIVE_DIR/hive-at-mode.sh" 2>/dev/null)
 case $mode in AT*) say PASS "mode $mode";;
@@ -110,6 +131,29 @@ fi
 if [ "$TRACKER" != github ] || [ "$PRIVATE" = 1 ]; then
   [ "$fails" = 0 ] && { say INFO "tm-check: all duties covered"; exit 0; }; say INFO "tm-check: $fails FAIL(s)"; exit 1
 fi
+# 5b. Repo access (issue #238): the holder triages, reviews and merges for the studio repo and every stacked repo, so it must read
+#     STUDIO_REPO and push to each stacked repo. A role that passes to an account without that access fails silently (the studio
+#     sync cannot run, hive-stack.sh list shows only this game). A 404/403 is a missing grant; any other gh error (a network blip)
+#     is not judged, so the check stays quiet rather than stripping the role. Skipped when gh is not signed in (check 3 already
+#     FAILed), so a hanging gh costs no extra timeout per repo.
+if [ -n "$STUDIO_REPO" ] && [ -n "$login" ]; then
+  noaccess=""; nopush=""
+  while read -r r; do
+    [ -z "$r" ] && continue
+    out=$(gh api "repos/$r" -q .permissions.push 2>&1); rc=$?
+    if [ "$rc" != 0 ]; then case $out in *"Not Found"*|*"HTTP 404"*|*"HTTP 403"*) noaccess="$noaccess $r";; esac
+    elif [ "$r" != "$STUDIO_REPO" ] && [ "$out" = false ]; then nopush="$nopush $r"; fi
+  done <<EOT
+$STUDIO_REPO
+$(hive_stack_repos)
+EOT
+  if [ -n "$noaccess$nopush" ]; then
+    if hive_is_triagemaster; then lvl=FAIL; else lvl=WARN; fi
+    [ -n "$noaccess" ] && say $lvl "$HIVE_ACCOUNT cannot read:$noaccess: it cannot triage, review or merge there, so the studio sync and hive-stack.sh list come up short. Ask the owner to add it as a collaborator (or hand the role on)"
+    [ -n "$nopush" ] && say $lvl "$HIVE_ACCOUNT has no push access to:$nopush: it cannot merge or label there. Ask the owner for write access"
+  else say PASS "$HIVE_ACCOUNT can read the studio repo and reach every stacked repo"; fi
+fi
+
 # 6. Untriaged backlog (the UNTRIAGED wake should keep this at zero). The beacon, decisions and meta issues are never untriaged work
 # (the same skip list as hive-triage-watch.sh), so they never count here.
 skip=" ${BEACON_ISSUE:-} ${DECISIONS_ISSUE:-} ${META_TICKETS:-} "
@@ -153,14 +197,25 @@ EOT
 fi
 
 # 8. Main green (rule 9: main red 30 min+ is a fire): the latest finished run of each workflow on MAIN_BRANCH.
-red=$(gh run list --repo "$REPO" --branch "$MAIN_BRANCH" -L 30 --json conclusion,status,createdAt,workflowName 2>/dev/null |
+red=$(gh run list --repo "$REPO" --branch "$MAIN_BRANCH" -L 30 --json conclusion,status,createdAt,workflowName,databaseId 2>/dev/null |
   jq -r '[.[] | select(.status == "completed")] | group_by(.workflowName) | map(max_by(.createdAt)) |
-    .[] | select(.conclusion == "failure" or .conclusion == "timed_out") | "\(.createdAt)|\(.workflowName)"' 2>/dev/null)
+    .[] | select(.conclusion == "failure" or .conclusion == "timed_out") | "\(.createdAt)|\(.workflowName)|\(.databaseId)"' 2>/dev/null)
+# A run that failed only because GitHub refused to start the job (billing / spending limit, #244): the job has no steps and
+# its annotation names the payment problem. Agents cannot fix or revert that: an owner action, never a "fire".
+run_billing_blocked() {
+  local jobs j
+  jobs=$(gh run view "$1" --repo "$REPO" --json jobs 2>/dev/null | jq -r '.jobs[]? | select((.steps | length) == 0) | .databaseId' 2>/dev/null)
+  for j in $jobs; do
+    gh api "repos/$REPO/check-runs/$j/annotations" 2>/dev/null | grep -qi 'payments have failed\|spending limit' && return 0
+  done
+  return 1
+}
 if [ -z "$red" ]; then say PASS "$MAIN_BRANCH green (latest run of every workflow)"
 else
-  while IFS='|' read -r rt rw; do
+  while IFS='|' read -r rt rw rid; do
     t=$(hive_iso_to_epoch "$rt")
-    if [ -n "$t" ] && [ $(( $(date +%s) - t )) -ge 1800 ]; then say FAIL "$MAIN_BRANCH is red for 30 min+ ($rw): fire (rule 9), fix or revert"
+    if [ -n "$rid" ] && run_billing_blocked "$rid"; then say WARN "BILLING $MAIN_BRANCH CI blocked by GitHub billing ($rw): owner must fix Billing & plans (not a code fire, nothing to roll back)"
+    elif [ -n "$t" ] && [ $(( $(date +%s) - t )) -ge 1800 ]; then say FAIL "$MAIN_BRANCH is red for 30 min+ ($rw): fire (rule 9), fix or revert"
     else say WARN "$MAIN_BRANCH just went red ($rw): watch it"; fi
   done <<EOT
 $red

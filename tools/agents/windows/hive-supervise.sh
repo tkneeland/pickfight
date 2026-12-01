@@ -17,6 +17,9 @@
 #                              Runs where hive.conf (or hub.conf) has HUB_URL; signs in with the member's gh login.
 #                              Only on a machine whose $HIVE_STATE/hub.conf (or env) has HUB_URL and HUB_VOICE_TOKEN; it
 #                              exits at once otherwise. Node 20.10-21 gets --experimental-websocket. Runner log: voice.log.
+#                              One runner per account per machine (issue #239): the first voice supervisor of the handle, from
+#                              any checkout, holds $HIVE_ACCT_STATE/voice-runner.pid; the others stand by (status standby)
+#                              and start a runner only when that holder is gone. The one runner serves every game's state dir.
 # Needs HIVE_ACCOUNT in the environment (windows/hive-start.ps1 sets it). Output goes to $HIVE_STATE/*.log.
 . "$(dirname "$0")/../hive-env.sh" || exit 1
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -105,11 +108,26 @@ case $KIND in
     command -v node >/dev/null 2>&1 || { echo "node not found: no voice runner" >&2; status failed "node not found"; exit 1; }
     major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null)
     flags=(); [ "${major:-0}" -lt 22 ] && flags=(--experimental-websocket)
+    # Issue #239: the hub keeps ONE socket per account and a new one knocks the old off (close 4000, then the loser stands by
+    # 10 min), so a voice supervisor in each game checkout made two runners swap the slot forever, and while a stale
+    # checkout's runner (no tick relay) held it the TM tick never reached the hub. The runner already serves every project
+    # state dir of the handle (projectDirs in hive-voice.mjs), so one per machine is enough: this lock lives in the account
+    # dir (~/.claude/hive/_account/<handle>), whatever checkout started us. Without it we stand by (no crash backoff) and
+    # take over when its holder (a stamped pid, so a recycled one does not count, #229) is gone.
+    VLOCK=$HIVE_ACCT_STATE/voice-runner.pid; vheld=""; mkdir -p "$HIVE_ACCT_STATE" 2>/dev/null
     vp=""
     stop_runner() { [ -n "$vp" ] && kill "$vp" 2>/dev/null; }
     trap 'stop_runner; exit 0' INT TERM
-    trap 'stop_runner; hive_pidunlock "$SLOCK"' EXIT
+    trap 'stop_runner; hive_pidunlock "$VLOCK"; hive_pidunlock "$SLOCK"' EXIT
     while true; do
+      if [ -z "$vheld" ]; then
+        if hive_pidlock "$VLOCK"; then vheld=1; echo "$HIVE_STATE" > "$HIVE_ACCT_STATE/voice-runner.where"
+        else
+          hp=; read -r hp _ < "$VLOCK" 2>/dev/null; hp=${hp%$'\r'}
+          status standby "this account's hub runner is supervised from $(cat "$HIVE_ACCT_STATE/voice-runner.where" 2>/dev/null || echo 'another checkout') (pid ${hp:-?}); taking over when it stops"
+          sleep "${HIVE_VOICE_STANDBY_SECS:-60}" & wait $!; continue
+        fi
+      fi
       if [ -z "$vp" ] || ! kill -0 "$vp" 2>/dev/null; then
         [ -n "$vp" ] && { echo "$(now) runner exited; restarting" >> "$HIVE_STATE/voice-runner.log"; backoff; }
         node "${flags[@]}" "$HIVE_DIR/hive-voice.mjs" >> "$HIVE_STATE/voice-runner.log" 2>&1 & vp=$!

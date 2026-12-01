@@ -21,18 +21,22 @@ done
 slug() { echo "${1/\//__}"; }
 case "$1 $2" in
   "api repos/"*)
-    path=${2#repos/}; r=${path%%/contents/*}; r=${r%%/issues/*}
+    path=${2#repos/}; r=${path%%/contents/*}; r=${r%%/issues/*}; r=${r%%/collaborators/*}
     case $path in
       */contents/hive.conf) [ -f "$GHD/$(slug "$r").hive" ] && exit 0; echo '{"message":"Not Found"} (HTTP 404)' >&2; exit 1;;
       */issues/*/comments*) n=${path#*/issues/}; n=${n%%/*}; f="$GHD/$(slug "$r").$n.comments.json"
         [ -f "$f" ] || echo '[]' > "$f"; jq -r "$q" "$f";;
+      */collaborators/*) [ -f "$GHD/$(slug "$r").noaccess" ] || exit 0; echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
+      */issues/*) n=${path##*/}; jq --argjson n "$n" '.[] | select(.number == $n)' "$GHD/$(slug "$r").json";;
       *) exit 1;;
     esac;;
   "issue list") f="$GHD/$(slug "$repo").json"; [ -f "$f" ] || echo '[]' > "$f"
     if [ -n "$label" ]; then jq --arg l "$label" '[.[] | select([.labels[].name] | index($l))]' "$f" | jq -r "$q"; else jq -r "$q" "$f"; fi;;
   "pr list") f="$GHD/$(slug "$repo").prs.json"; [ -f "$f" ] || echo '[]' > "$f"; jq -r "$q" "$f";;
   "issue view") jq --argjson n "$3" '.[] | select(.number == $n)' "$GHD/$(slug "$repo").json" | jq -r "$q";;
-  "issue edit"|"issue comment") echo "$*" >> "$GHD/writes.log";;
+  "issue edit") echo "$*" >> "$GHD/writes.log"; f="$GHD/$(slug "$repo").json"
+    jq --argjson n "$3" --arg h "${args[${#args[@]}-1]}" 'map(if .number == $n then .assignees += [{login: $h}] else . end)' "$f" > "$f.tmp" && mv "$f.tmp" "$f";;
+  "issue comment") echo "$*" >> "$GHD/writes.log";;
   *) exit 1;;
 esac
 STUB
@@ -144,6 +148,20 @@ echo "[$(iss 21 ready-for-agent,low alice "game2 low")]" > "$T/gh/example__game2
 check "next: a ticket with old and new labels takes the better one" "$(stk next)" "example/hive 7 hive both"
 echo '[]' > "$T/gh/example__hive.json"; echo '[]' > "$T/gh/example__game2.json"
 rm -f "$T/studio/projects.conf"
+
+# --- no repo access (#225): a repo whose collaborators API says 404 for this account is skipped, never claimed
+echo "[]" > "$T/gh/example__hive.9.comments.json"
+printf "example/hive\nexample/game2\n" > "$T/studio/projects.conf"
+touch "$T/gh/example__game2.noaccess"; rm -f "$T/state"/.can-assign.*
+echo "[$(iss 20 ready-for-agent,critical alice "game2 critical")]" > "$T/gh/example__game2.json"
+echo "[$(iss 9 ready-for-agent,high - "newer high")]" > "$T/gh/example__hive.json"
+check "next: a repo this account cannot be assigned in is skipped" "$(stk next)" "example/hive 9 newer high"
+check "ready: it counts 0 there" "$(stk ready | grep '^example/game2 ')" "example/game2 0"
+: > "$T/gh/writes.log"
+check "claim: no repo access is refused" "$(stk claim example/game2 20; echo "exit $?")" "exit 2"
+check "claim: nothing was edited" "$(grep -c 'issue edit' "$T/gh/writes.log")" 0
+rm -f "$T/gh/example__game2.noaccess" "$T/state"/.can-assign.*
+check "next: with access it wins again" "$(stk next)" "example/game2 20 game2 critical"
 
 echo "stack: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
