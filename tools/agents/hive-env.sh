@@ -1376,3 +1376,21 @@ hive_assign() {
     { echo "assigning #$n to $h did not take effect (GitHub dropped the assignee silently: no repo access?)" >&2; return 2; }
   return 0
 }
+
+# hive_manifest_version: prints the claude-hive version this checkout's tools/agents/MANIFEST names (empty without one). The watchdog
+# and the headless session compare it before and after a pull, and restart onto new hive code when it changes.
+hive_manifest_version() { sed -n 's/^# claude-hive //p' "$HIVE_DIR/MANIFEST" 2>/dev/null | head -n 1 | tr -d '\r '; }
+# hive_code_version: sets hv_v to the claude-hive version this checkout runs, from tools/agents/MANIFEST ("# claude-hive <sha>"), with
+# "-modified" when a tracked hive file differs from the commit (a hand edit, which also blocks the fast-forward pull), or "none" without
+# a MANIFEST; hv_repo to the checkout's REPO. One `git diff` (tracked files only: an untracked editor or backup file is not an edit),
+# cheap enough for every beacon run. The beacon sends them as hive= and checkout=, so the hub sees which machines run old or
+# hand-patched hive code (2026-12-01: tommykneeland ran a 12-day-old, hand-edited checkout that could not fast-forward).
+hive_code_version() {
+  hv_v=none; hv_repo=${REPO:-}
+  local s
+  s=$(hive_manifest_version)
+  [ -n "$s" ] || return 0
+  hv_v=$s
+  git -C "$ROOT" diff --quiet HEAD -- tools/agents 2>/dev/null || { [ $? = 1 ] && hv_v=$s-modified; }
+  return 0
+}

@@ -59,9 +59,11 @@ function Write-Log([string]$m) { Add-Content -Path $log -Value ("{0} {1}" -f (Ge
 function Set-Status([string]$state, [string]$extra = "") {
   @{ state = $state; line = $extra; at = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ") } | ConvertTo-Json | Set-Content -Path $statusFile
 }
-# fingerprint of docs/agents/hive.md plus hive-session-prompt.md as installed in the repo (same two files as hive-env.sh)
+# fingerprint of docs/agents/hive.md plus hive-session-prompt.md as installed in the repo (same two files as hive-env.sh), plus
+# tools/agents/MANIFEST, so new hive code also ends the pass and the next one runs the new scripts (2026-12-01). This loop itself keeps
+# running; a change to hive-keepalive.ps1 takes effect when the session task restarts it.
 function Get-PassFingerprint([string]$root, [string]$agents) {
-  $h = foreach ($f in @((Join-Path $root "docs\agents\hive.md"), (Join-Path $agents "..\hive-session-prompt.md"))) {
+  $h = foreach ($f in @((Join-Path $root "docs\agents\hive.md"), (Join-Path $agents "..\hive-session-prompt.md"), (Join-Path $agents "..\MANIFEST"))) {
     if (Test-Path $f) { (Get-FileHash -Algorithm SHA256 -Path $f).Hash } else { "-" }
   }
   return ($h -join ":")
@@ -143,7 +145,7 @@ while ($true) {
       if (((Get-Date) - $started).TotalSeconds -ge $MaxPassSec) { $why = "pass reached the ${MaxPassSec}s cap" }
       else {
         Update-Repo $repoRoot
-        if ((Get-PassFingerprint $repoRoot $here) -ne $fp0) { $why = "hive.md or the session prompt changed on main" }
+        if ((Get-PassFingerprint $repoRoot $here) -ne $fp0) { $why = "hive.md, the session prompt or the hive code changed on main" }
       }
       if ($why) {
         Write-Log "ending pass: $why; starting a fresh one"

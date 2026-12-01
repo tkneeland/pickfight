@@ -22,6 +22,8 @@
 # bo=<kind>@<since>,... while a daemon's supervisor is crash-loop backing off for more than BACKOFF_SHOW_SECS (default 180; issue #219): the
 # kinds and the epoch each backoff began (windows/hive-supervise.sh writes $HIVE_STATE/backoff-<kind> "<since> <until>"); omitted otherwise.
 # The hub shows amber, and red once it has lasted 30 min. A change of the kind set makes a beacon due; the last sent value is in .usage-bo-sent.
+# hive=<sha>[-modified]: the claude-hive version of this checkout (tools/agents/MANIFEST), -modified when a tracked hive file is
+# hand-edited; none without a MANIFEST. checkout=<owner/repo>: the game this checkout is, so the hub compares it with that game's main. The hub turns a machine off its game's main into amber, then red.
 # repo_access=1|0 (issue #242): 1 when this account reads STUDIO_REPO and pushes to every stacked repo, 0 when not (cached an hour, same checks as
 # hive-tm-check.sh); omitted when unknown or without STUDIO_REPO. A change makes a beacon due; the last sent value is in .usage-access-sent.
 # Fork budget (issue #338): a process spawn costs 6-20 s per call on Git Bash, so this script avoids $(...) in the gate, parses
@@ -99,6 +101,11 @@ done
 # an hour, so it costs a few gh calls per hour); the one TM rule treats 0 as not eligible. Omitted when unknown. A change makes a beacon due.
 ra=""; lra=""; hive_repo_access "$t" 2>>"$HIVE_STATE/beacon.log" || true; ra=$ra_v
 [ -r "$HIVE_STATE/.usage-access-sent" ] && read -r lra < "$HIVE_STATE/.usage-access-sent"
+# hive=<claude-hive sha>[-modified] (hive_code_version): the hive code this machine runs. The hub flags a machine that is not on its
+# game's main, or whose hive files were hand-edited (an edited checkout cannot fast-forward, so it silently stops updating). A change
+# makes a beacon due.
+hv=""; lhv=""; hive_code_version; hv=$hv_v
+[ -r "$HIVE_STATE/.usage-hive-sent" ] && read -r lhv < "$HIVE_STATE/.usage-hive-sent"
 # num <var>: a non-number becomes 0 (no subshell)
 num() { eval "case \${$1:-} in ''|*[!0-9]*) $1=0;; esac"; }
 num lt; num l5; num l7; num lr
@@ -114,6 +121,7 @@ due=0
 [ "$tmc" != "$ltmc" ] && due=1
 [ "$bo" != "$lbo" ] && due=1
 [ "$ra" != "$lra" ] && due=1
+[ "$hv" != "$lhv" ] && due=1
 if [ $due = 0 ]; then
   absdiff "$p5" "$l5"; [ "$D" -ge 5 ] && due=1
   absdiff "$p7" "$l7"; [ "$D" -ge 5 ] && due=1
@@ -138,6 +146,8 @@ hive_tm_mode; msg="$msg tmaker=$tm_mode"
 [ -n "$tmc" ] && msg="$msg tmcrash=$tmc"
 [ -n "$bo" ] && msg="$msg bo=$bo"
 [ -n "$ra" ] && msg="$msg repo_access=$ra"
+[ -n "$hv" ] && msg="$msg hive=$hv"
+case $hv_repo in */*) msg="$msg checkout=$hv_repo";; esac
 # hive-msg.sh logs its own failures (budget drop, 429 backoff, HTTP code) to beacon.log
 bash "$HIVE_DIR/hive-msg.sh" send USAGE "$msg" >/dev/null 2>>"$HIVE_STATE/beacon.log" || exit 1
 echo "$t $p5 $p7 $r5 $agents $thr" > "$last"
@@ -145,3 +155,4 @@ echo "$drill" > "$HIVE_STATE/.usage-drill-sent"
 echo "$tmc" > "$HIVE_STATE/.usage-tmcrash-sent"
 echo "$bo" > "$HIVE_STATE/.usage-bo-sent"
 echo "$ra" > "$HIVE_STATE/.usage-access-sent"
+echo "$hv" > "$HIVE_STATE/.usage-hive-sent"

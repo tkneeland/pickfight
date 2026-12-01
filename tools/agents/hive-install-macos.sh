@@ -21,7 +21,7 @@ for a in "$@"; do case $a in --uninstall) un=1;; -*) echo "usage: hive-install-m
 [ "${HIVE_INSTALL_OS:-$(uname -s)}" = Darwin ] || { echo "hive-install-macos: macOS only (Linux: systemd/, Windows: windows/hive-install-task.ps1)" >&2; exit 1; }
 acct=${acct:-${HIVE_ACCOUNT:-}}; [ -n "$acct" ] || acct=$(gh api user -q .login 2>/dev/null)
 [ -n "$acct" ] || { echo "hive-install-macos: no account (pass one, or set HIVE_ACCOUNT, or log in with gh)" >&2; exit 1; }
-name=$(sed -n 's/^REPO=//p' "$ROOT/hive.conf" 2>/dev/null | head -n 1 | tr -d '"'"'"'\r'); name=${name#*/}; name=${name:-${ROOT##*/}}
+name=$(sed -n 's/^REPO=//p' "$ROOT/hive.conf" 2>/dev/null | head -n 1 | sed 's/[[:space:]]*#.*$//' | tr -d '"'"'"'\r'); name=${name#*/}; name=${name:-${ROOT##*/}}
 D=${HIVE_WATCHDOG_DIR:-$HOME/.claude/hive}; LA=${HIVE_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}
 LABEL=local.hive-$name-$acct-boot; PLIST=$LA/$LABEL.plist
 CMD=$D/hive-boot-$name-$acct.command; SUP=$D/hive-boot-$name-$acct.sh; WRAP=$D/hive-watchdog-$name-$acct.sh

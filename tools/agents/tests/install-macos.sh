@@ -102,4 +102,14 @@ check "other agents untouched" "$([ -e "$T/LA/com.example.hive-project-carol.pli
 out=$(bash "$AG/hive-install-macos.sh" bob --uninstall 2>&1); check "second uninstall exit" "$?" 0
 out=$(HIVE_INSTALL_OS=Linux bash "$AG/hive-install-macos.sh" bob 2>&1); check "refuses off macOS" "$?" 1
 
+# the template writes REPO="owner/name"   # comment: the name must not carry the comment (2026-12-01: every generated path
+# held the comment text, so no machine could install the watchdog)
+cp "$AG/../../hive.conf" "$AG/../../hive.conf.bak"
+sed -i.x 's|^REPO=.*|REPO="example/project"                 # GitHub slug, owner/name (optional)|' "$AG/../../hive.conf"
+out=$(bash "$AG/hive-install-watchdog.sh" bob 2>&1); check "watchdog install with commented REPO" "$?" 0
+check "watchdog wrapper named from REPO" "$([ -f "$T/hive/hive-watchdog-project-bob.sh" ] && echo there || echo gone)" there
+out=$(bash "$AG/hive-install-macos.sh" bob 2>&1); check "macos install with commented REPO" "$?" 0
+check "boot agent named from REPO" "$([ -f "$P" ] && echo there || echo gone)" there
+mv "$AG/../../hive.conf.bak" "$AG/../../hive.conf"; rm -f "$AG/../../hive.conf.x"
+
 echo "install-macos: $pass passed, $fail failed"; [ "$fail" = 0 ]

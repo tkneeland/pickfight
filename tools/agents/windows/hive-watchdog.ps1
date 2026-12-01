@@ -3,7 +3,7 @@
   One watchdog tick for Windows (claude-hive #121), zero tokens: the twin of hive-watchdog.sh. hive-install-task.ps1 runs it every minute.
   It reads the studio's project stack through Git Bash (hive-stack.sh list: STUDIO_REPO's hive/projects.conf plus this install's
   own repo) and starts what is missing, as hidden background processes:
-  - msg and voice supervisors of this install (hive-start.ps1 -Only msg / voice; both exit on their own where they do not apply);
+  - beacon (USAGE + TM tick; without it a headless machine never ticks), msg and voice supervisors of this install (hive-start.ps1 -Only msg / voice; both exit on their own where they do not apply);
   - one automerger per stacked repo, only while this account is the triagemaster (hive.md rule 7): started when it takes the
     role, stopped within a minute when the role moves or the repo leaves the stack. A repo with its own hive beside this
     checkout (hive.conf, tools/agents, this account's conf) runs that hive's hive-supervise.sh automerge; any other stacked
@@ -36,7 +36,21 @@ $rootU = $root.Replace("\", "/")
 $tm = (Invoke-Bash "cd '$rootU' && . tools/agents/hive-env.sh >/dev/null 2>&1; hive_is_triagemaster && echo 1" | Select-Object -Last 1) -eq "1"
 if ($env:HIVE_NO_START) { Write-Host "HIVE_NO_START set: nothing started"; exit 0 }
 
-foreach ($kind in @("msg", "voice")) { & (Join-Path $here "hive-start.ps1") -Account $Account -Only $kind | Out-Null }
+# Self-update restart (2026-12-01): the keepalive pulls the idle checkout; when tools/agents/MANIFEST names a new claude-hive version,
+# this account's beacon, msg, voice and merger supervisors are stopped so the starts below run the new code (the session restarts
+# itself onto new rules or code at its next pass: hive-keepalive.ps1). The version last started is kept in watchdog-hive-version.
+$verLine = Select-String -Path (Join-Path $root "tools\agents\MANIFEST") -Pattern '^# claude-hive (\S+)' -ErrorAction SilentlyContinue | Select-Object -First 1
+$ver = if ($verLine) { $verLine.Matches[0].Groups[1].Value } else { "" }
+$verFile = Join-Path $stateDir "watchdog-hive-version"
+$prevVer = if (Test-Path $verFile) { (Get-Content $verFile -Raw).Trim() } else { "" }
+if ($ver -and $ver -ne $prevVer) {   # no record yet (first run on this code) counts as new: supervisors may predate it
+  foreach ($kind in @("beacon", "msg", "voice", "automerge")) { $f = Join-Path $stateDir "$kind.pid"; if (Test-Path $f) { Stop-Pid $f } }
+  Get-ChildItem -Path $stateDir -Filter "wd-*.pid" -ErrorAction SilentlyContinue | ForEach-Object { Stop-Pid $_.FullName }
+  Write-Host "hive code $(if ($prevVer) { $prevVer } else { "unknown" }) -> $ver : restarted this account's daemons on it"
+}
+if ($ver) { Set-Content -Path $verFile -Value $ver -NoNewline }
+
+foreach ($kind in @("beacon", "msg", "voice")) { & (Join-Path $here "hive-start.ps1") -Account $Account -Only $kind | Out-Null }
 
 $names = @($repos | ForEach-Object { ($_ -split "/")[-1] })
 # a repo that left the stack: stop its merger
