@@ -33,7 +33,7 @@ chmod +x "$T/bin/curl" "$T/bin/gh" "$T/bin/date"
 git init -q --bare "$T/origin.git"; git init -q "$T/repo"
 git -C "$T/repo" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
 git -C "$T/repo" branch -M main; git -C "$T/repo" remote add origin "$T/origin.git"; git -C "$T/repo" push -q origin main
-export PATH="$T/bin:$PATH" HIVE_STATE_DIR=$T/state REPO_PATH=$T/repo HIVE_TEST_LOG=$T/calls.log HIVE_TEST_NTFY=$T/ntfy.json
+export HUB_URL=http://hub.test PATH="$T/bin:$PATH" HIVE_STATE_DIR=$T/state REPO_PATH=$T/repo HIVE_TEST_LOG=$T/calls.log HIVE_TEST_NTFY=$T/ntfy.json
 HIVE_ACCOUNT=alice . "$AG/hive-env.sh" || exit 1
 echo "HIVE_MSG_TOPIC=hive-testtopic" > "$T/state/msg.conf"
 now=$($REAL_DATE +%s); export HIVE_NOW=$now; iso() { TZ=UTC hive_epoch_fmt "$1" +%Y-%m-%dT%H:%M:%SZ; }
@@ -164,9 +164,13 @@ echo carol > "$T/state/hub-tm.txt"
 check "hub verdict adopted" "$(tm dave)" carol
 check "verdict source recorded" "$(cut -d' ' -f1 "$T/state/.tm-verdict")" hub
 echo zed > "$T/state/hub-tm.txt"
-check "hub verdict naming no account here: local rule" "$(tm dave)" alice
+check "fresh hub verdict naming no account here: local rule" "$(tm dave)" alice
+check "  recorded as local" "$(cut -d' ' -f1 "$T/state/.tm-verdict")" local
 echo carol > "$T/state/hub-tm.txt"; touch -t 202001010000 "$T/state/hub-tm.txt"
-check "stale hub verdict: local rule" "$(tm dave)" alice
+echo alice > "$T/state/triagemaster"
+check "stale hub verdict: no local election, the last holder stays (hub is the one source of truth)" "$(tm dave)" alice
+check "stale source recorded" "$(cut -d' ' -f1 "$T/state/.tm-verdict")" "hub-stale"
+check "HIVE_TM_LOCAL_RULE=1: the local rule" "$(HIVE_TM_LOCAL_RULE=1 tm dave)" alice
 check "local source recorded" "$(cut -d' ' -f1-2 "$T/state/.tm-verdict")" "local leased"
 rm -f "$T/state/hub-tm.txt"
 # partition (no fresh relay, no channel): no new decision, but a holder that is this account steps down to a successor it can

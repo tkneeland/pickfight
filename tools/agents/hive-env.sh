@@ -730,6 +730,50 @@ hive_tree_pids() {   # sets _kt_list to the pid and all its descendants; fork-fr
   if [ -e /proc/self/ppid ]; then for c in /proc/[0-9]*; do p=; read -r p 2>/dev/null < "$c/ppid"; snap="$snap${c#/proc/}:${p//[$'\r ']/} "; done; fi
   _kt_collect "$1" "$snap"; return 0
 }
+# hive_screen_stop <name>: stop a screen session AND what runs in it. On macOS screen starts a window's command under `login`, and
+# `screen -X quit` leaves that command running (2026-12-01: six automergers the watchdog had "stopped" when the TM role moved kept
+# merging on a machine that was no longer triagemaster, and a restart onto new code left the old daemon holding its lock). So the
+# window's process tree is collected, TERMed first (their traps release locks), the screen is quit, and whatever is still alive after
+# HIVE_SCREEN_STOP_SECS (5) is KILLed. Returns 1 when no such screen runs.
+hive_screen_stop() {
+  local sps sp pg pgs="" kl="" p i n alive mine
+  sps=$(screen -ls 2>/dev/null | sed -n "s/^[[:space:]]*\([0-9][0-9]*\)\.$1[[:space:]].*/\1/p")
+  [ -n "$sps" ] || return 1
+  n=${HIVE_SCREEN_STOP_SECS:-5}; case $n in ''|*[!0-9]*) n=5;; esac; [ "$n" -ge 1 ] || n=1
+  mine=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')
+  # every screen of that name (an orphaned duplicate too): its window's whole tree, and the process groups in it (a supervisor that
+  # respawns its child while it handles TERM puts the new child in the same group, which the group signal still reaches)
+  for sp in $sps; do
+    # only a real screen process: a test stub may list a made-up pid, whose real children must never be signalled
+    case $(ps -o comm= -p "$sp" 2>/dev/null) in *[Ss][Cc][Rr][Ee][Ee][Nn]*) ;; *) continue;; esac
+    hive_tree_pids "$sp"
+    for p in $_kt_list; do
+      [ "$p" = "$sp" ] && continue
+      kl="$kl $p"
+      pg=$(ps -o pgid= -p "$p" 2>/dev/null | tr -d ' ')
+      case " $pgs " in *" $pg "*) ;; *) [ -n "$pg" ] && [ "$pg" != "$mine" ] && [ "$pg" != "$sp" ] && pgs="$pgs $pg";; esac
+    done
+  done
+  [ -n "$kl" ] && kill -TERM $kl 2>/dev/null
+  for pg in $pgs; do kill -TERM -- "-$pg" 2>/dev/null; done
+  for sp in $sps; do screen -S "$sp.$1" -X quit >/dev/null 2>&1; done
+  i=0
+  while [ "$i" -lt $(( n * 4 )) ]; do
+    alive=""; for p in $kl; do kill -0 "$p" 2>/dev/null && alive="$alive $p"; done
+    for pg in $pgs; do kill -0 -- "-$pg" 2>/dev/null && alive="$alive -$pg"; done
+    [ -n "$alive" ] || break
+    sleep 0.25; i=$((i + 1))
+  done
+  if [ -n "$alive" ]; then for p in $alive; do kill -KILL -- "$p" 2>/dev/null; done; fi
+  # still listed (a screen that would not quit): not stopped. Linux screen takes a moment after `quit` to drop the session from
+  # the listing (the CI runner read it back still listed), so poll briefly before calling it stuck.
+  i=0
+  while screen -ls 2>/dev/null | grep -Eq "^[[:space:]]*[0-9]+\.$1[[:space:]]"; do
+    [ "$i" -lt 20 ] || return 1
+    sleep 0.25; i=$((i + 1))
+  done
+  return 0
+}
 hive_kill_tree() { hive_tree_pids "${1:-}"; [ -n "$_kt_list" ] && kill -"${2:-TERM}" $_kt_list 2>/dev/null; return 0; }
 # _kt_collect is depth-capped (#176): bash 3.2 has no FUNCNEST, and a process chain 100+ deep overflowed the 8 MB stack. _kt_n
 # counts the pids collected; past _KT_MAX the walk stops (a runaway chain is cut, the first _KT_MAX pids are still killed).

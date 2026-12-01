@@ -62,6 +62,9 @@ screen_inject() {
   local i
   first_up $T_NAMES || { echo "no screen of $T_NAMES to break"; return 1; }
   OLDSIG=$UP_NAME:$UP_PID
+  # the window's command too: on macOS a quit screen leaves it running under `login` (hive_screen_stop in hive-env.sh)
+  hive_tree_pids "$UP_PID"; local _kl=""; for i in $_kt_list; do [ "$i" = "$UP_PID" ] || _kl="$_kl $i"; done
+  [ -n "$_kl" ] && $KILL -TERM $_kl >/dev/null 2>&1
   $SCREEN -S "$UP_NAME" -X quit >/dev/null 2>&1
   for i in 1 2 3 4 5; do [ "$(scr_pid "$UP_NAME")" = "$UP_PID" ] || return 0; sleep 0.2; done
   $KILL -TERM "$UP_PID" >/dev/null 2>&1; return 0
