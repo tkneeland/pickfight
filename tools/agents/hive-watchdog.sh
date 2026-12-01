@@ -39,7 +39,8 @@ start() {  # start <screen name> <why> <command...>
   local n=$1 w=$2; shift 2
   screen -dmS "$n" "$@" && log "started $w ($n)"
 }
-stop() { screen -S "$1" -X quit >/dev/null 2>&1 && log "stopped $2 ($1)"; }
+# hive_screen_stop, not a bare `screen -X quit`: on macOS that leaves the window's command running (see hive-env.sh)
+stop() { hive_screen_stop "$1" && log "stopped $2 ($1)"; }
 # a hive install of its own, checked out beside this one, that this account can run
 own_hive() {  # <owner/repo> -> prints its checkout dir
   local d

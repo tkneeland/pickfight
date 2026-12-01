@@ -98,7 +98,7 @@ while true; do
   elif hive_login_expired && [ $(( $(date +%s) - relogged )) -ge 1800 ]; then
     # parked on an expired login: nudges do nothing, a fresh claude reads the current login from the keychain
     echo "$(date '+%F %T %Z') $SESSION login expired; restarting it"
-    screen -S "$SESSION" -X quit; relogged=$(date +%s); sleep 5; continue
+    hive_screen_stop "$SESSION"; relogged=$(date +%s); sleep 5; continue
   elif hive_limit_stalled && [ $(( $(date +%s) - nudged )) -ge $(( STALL_MINUTES * 60 )) ]; then
     # session is up but parked on a usage limit: once the limit resets, a plain message makes it carry on
     echo "$(date '+%F %T %Z') $SESSION stalled on a usage limit; nudging it to continue"
