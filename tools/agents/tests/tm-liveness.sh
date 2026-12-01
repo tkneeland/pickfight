@@ -25,7 +25,7 @@ while [ "$i" -lt "$n" ]; do
     "now \($now)",
     (if $c.incumbent then "incumbent \($c.incumbent)" else empty end),
     (if $c.takeover then "takeover \($c.takeover.holder) \($now - $c.takeover.atAgo) \($now + $c.takeover.untilIn)" else empty end),
-    ($c.queue[] | "acct \(.handle) \(if .heardAgo == null then "-" else $now - .heardAgo end) \(if .tickAgo == null then "-" else $now - .tickAgo end) \(if .stopIn == 0 then 0 else $now + .stopIn end) \(if .throttled then 1 else 0 end)")' "$V")
+    ($c.queue[] | "acct \(.handle) \(if .heardAgo == null then "-" else $now - .heardAgo end) \(if .tickAgo == null then "-" else $now - .tickAgo end) \(if .stopIn == 0 then 0 else $now + .stopIn end) \(if .throttled then 1 else 0 end) \(if .noAccess then 0 else 1 end)")' "$V")
   name=$(jq -r --argjson i "$i" '.cases[$i].name' "$V")
   want=$(jq -r --argjson i "$i" '.cases[$i].want | "\(.holder // "-") \(.reason)"' "$V")
   got=$(printf '%s\n' "$facts" | bash "$AG/hive-tm-liveness.sh")

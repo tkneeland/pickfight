@@ -3,6 +3,7 @@
 # macOS, Linux and Git Bash.   bash tools/agents/tests/voice-supervise.sh
 . "$(dirname "$0")/lib.sh"
 T=$(mktemp -d "${TMPDIR:-/tmp}/hive-voicesup-test.XXXXXX") || exit 1
+hive_test_guard   # EXIT trap kills jobs and sweeps any supervisor still running from $T (issue #243)
 hive_fixture "$T" || exit 1
 mkdir -p "$T/bin" "$T/state"
 # node stub: answers the version probe, else records its args and stays up like a runner
@@ -19,7 +20,7 @@ chmod +x "$T/bin/"*
 export PATH="$T/bin:$PATH" HIVE_STATE_DIR=$T/state HIVE_ACCOUNT=alice HIVE_TEST_LOG=$T/calls.log HIVE_DRY_RUN=1
 unset HUB_URL HUB_VOICE_TOKEN
 fails=0; sp=""
-trap '[ -n "$sp" ] && kill "$sp" 2>/dev/null; rm -rf "$T"' EXIT
+trap '[ -n "$sp" ] && kill "$sp" 2>/dev/null; hive_test_cleanup' EXIT
 ok() { if [ "$2" = 0 ]; then echo "ok   $1"; else echo "FAIL $1"; fails=$((fails + 1)); fi; }
 sup() { bash "$AG/windows/hive-supervise.sh" voice; }
 waitfor() { local i=0; while [ $i -lt 50 ]; do grep -q "$1" "$2" 2>/dev/null && return 0; sleep 0.1; i=$((i + 1)); done; return 1; }

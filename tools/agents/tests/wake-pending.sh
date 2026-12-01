@@ -45,6 +45,30 @@ echo "$now|alice|ASK|@bob [q5] after rotate" > "$S/msg-inbox.log"
 out=$(bash "$P"); rc=$?
 check "rotated: exit 0" "$rc" 0; check "rotated: read from 0" "$out" "MSG $now|alice|ASK|@bob [q5] after rotate"
 
+# regression (#266): the inbox is rewritten (backfill merges older lines in and re-sorts; trimming shrinks it). A byte-offset
+# cursor then replayed the already-delivered backlog; delivered lines are tracked by content now.
+echo "$((now - 3600))|alice|ASK|@bob [q10] answered long ago" > "$S/msg-inbox.log"
+echo "$((now - 600))|alice|ASK|@bob [q11] delivered already" >> "$S/msg-inbox.log"
+bash "$P" >/dev/null; rc=$?
+check "replay: q10/q11 delivered once (exit)" "$rc" 0
+out=$(bash "$P"); rc=$?; check "replay: second call exit 1" "$rc" 1; check "replay: second call silent" "$out" ""
+# backfill style: older lines merged in front, file grows, byte positions shift
+{ for i in 1 2 3; do echo "$((now - 7000 - i))|carol|ASK|@bob [q2$i] old backfilled and answered weeks ago, padding padding padding"; done
+  echo "$((now - 3600))|alice|ASK|@bob [q10] answered long ago"; echo "$((now - 600))|alice|ASK|@bob [q11] delivered already"; } > "$S/msg-inbox.log"
+out=$(bash "$P"); rc=$?; check "replay: after re-sort: exit 1" "$rc" 1; check "replay: after re-sort: silent" "$out" ""
+# trim style: file shrinks below the old cursor but still holds a delivered line
+echo "$((now - 600))|alice|ASK|@bob [q11] delivered already" > "$S/msg-inbox.log"
+out=$(bash "$P"); rc=$?; check "replay: after trim: exit 1" "$rc" 1; check "replay: after trim: silent" "$out" ""
+echo "$now|alice|ASK|@bob [q12] fresh one" >> "$S/msg-inbox.log"
+out=$(bash "$P"); check "replay: new line only" "$out" "MSG $now|alice|ASK|@bob [q12] fresh one"
+# lost cursor (state wiped / restart): old history must not come back
+echo "$((now - 3600))|alice|ASK|@bob [q10] answered long ago" >> "$S/msg-inbox.log"
+rm -f "$S"/wake-pending.*
+out=$(bash "$P"); rc=$?; check "lost cursor: exit" "$rc" 0
+check "lost cursor: only the last 30 min" "$(printf '%s\n' "$out" | grep -c 'q11\|q12')" 2
+check "lost cursor: older line skipped" "$(printf '%s\n' "$out" | grep -c 'q10')" 0
+out=$(bash "$P"); rc=$?; check "lost cursor: then silent" "$rc" 1
+
 # the triagemaster (alice) also sees TM / triagemaster lines
 rm -f "$S"/wake-pending.*
 export HIVE_ACCOUNT=alice

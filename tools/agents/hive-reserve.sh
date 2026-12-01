@@ -128,7 +128,7 @@ if [ "$DRY" = 1 ]; then
 fi
 if [ "$take_new" = 0 ] && [ -n "$best" ]; then
   for n in ${ready[@]+"${ready[@]}"}; do
-    gh issue edit "$n" --repo "$REPO" --remove-assignee "$HIVE_ACCOUNT" --add-assignee "$best" >/dev/null &&
+    hive_assign "$REPO" "$n" "$best" "$HIVE_ACCOUNT" 2>&1 | sed 's/^/hive-reserve: /' >&2; [ "${PIPESTATUS[0]}" = 0 ] &&
       gh issue comment "$n" --repo "$REPO" --body "[TRIAGE] $HIVE_ACCOUNT reassigned $HIVE_ACCOUNT -> $best: $HIVE_ACCOUNT is a reserve account (hive.md rule 5) and is not taking new tickets now (regular devs: ${who% }); $best has the most weekly headroom." >/dev/null &&
       log "handed #$n back to $best"
   done

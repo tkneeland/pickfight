@@ -39,6 +39,9 @@ case "$*" in
   "api repos/example/project/issues/"*"/events"*)
     case "$*" in *actor*) echo reviewer;; *) m=${2#repos/example/project/issues/}; cat "$D/lab-${m%%/*}.txt" 2>/dev/null;; esac;;
   "api repos/example/project/issues/"*) cat "$D/issue-${2##*/}.json" 2>/dev/null || exit 1;;
+  "api repos/example/project/collaborators/"*)   # 204 (exit 0), 404 for noaccess.<handle>, a 502 for apierr
+    [ -e "$D/apierr" ] && { echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1; }
+    [ -e "$D/noaccess.${2##*/}" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }; exit 0;;
   *) exit 1;;
 esac
 STUB
@@ -47,6 +50,7 @@ cat > "$AG/hive-msg.sh" <<EOF2
 #!/bin/bash
 echo "msg \$*" >> "$T/calls.log"
 EOF2
+export HIVE_ASSIGN_CACHE_SECS=0   # scenarios flip access per tick; the cache has its own test (assign-access.sh)
 export PATH="$T/bin:$PATH" HIVE_STATE_DIR=$T/state REPO_PATH=$T/root HIVE_TEST_LOG=$T/gh.log HIVE_TEST_DIR=$T HIVE_TEST_ISSUES=$T/issues.json HIVE_TEST_PRS=$T/prs.json
 hive_require_stub "$T/bin" gh
 HIVE_ACCOUNT=alice . "$AG/hive-env.sh" || exit 1
@@ -121,7 +125,7 @@ check "offered to" "$(j '.unassigned[0].offeredTo')" carol
 # --- tick 2: past the window the offer restarts, then assigns to the account with headroom (bob); #3 #5 #6 are never assigned
 export HIVE_NOW=$((now + 31 * 60))
 st tick
-check "assigned to bob" "$(grep -c 'issue edit 1 --repo example/project --add-assignee bob' "$T/gh.log")" 1
+check "assigned to bob" "$(grep -c 'issue edit 1 -R example/project --add-assignee bob' "$T/gh.log")" 1
 check "exactly one assignment" "$(grep -c add-assignee "$T/gh.log")" 1
 check "conflict-risk never auto-assigned" "$(grep -c 'issue edit 3 ' "$T/gh.log")" 0
 check "in-progress branch never reassigned" "$(grep -c 'issue edit 5 ' "$T/gh.log")" 0
@@ -147,6 +151,20 @@ tries=$(grep -c add-assignee "$T/gh.log"); : > "$T/gh.log"; st tick
 check "backoff: no retry within 10 minutes" "$(grep -c add-assignee "$T/gh.log")" 0
 check "backoff reason" "$(j '.unassigned[] | select(.number==1) | .reason | test("10 minute backoff")')" true
 rm -f "$T/edit.fail"; rm -f "$T/state/tm-assign-fail.txt"
+
+# --- no repo access (#225): GitHub drops such an assignee silently, so the account is skipped and the next candidate gets it
+rm -f "$T/state/tm-offers.log" "$T/state/tm-seen.txt"; export HIVE_NOW=$now; st tick; export HIVE_NOW=$((now + 31 * 60)); : > "$T/gh.log"
+touch "$T/noaccess.bob"; st tick
+check "no access: bob is never asked to take it" "$(assigned bob)" 0
+check "no access: the next candidate (alice) got it" "$(assigned alice)" 1
+rm -f "$T/state/tm-offers.log" "$T/state/tm-seen.txt"; : > "$T/gh.log"; export HIVE_NOW=$now; st tick; export HIVE_NOW=$((now + 31 * 60)); touch "$T/noaccess.alice"; rm -f "$T/state/tm-assign-fail.txt"
+echo '{"number":1,"state":"open","assignees":[]}' > "$T/issue-1.json"; st tick
+check "no access anywhere: nothing assigned" "$(grep -c add-assignee "$T/gh.log")" 0
+check "no access anywhere: the reason says why" "$(j '.unassigned[] | select(.number==1) | .reason | test("no repo access")')" true
+check "no access is not a failure to back off from" "$(grep -c '^1|' "$T/state/tm-assign-fail.txt" 2>/dev/null)" 0
+rm -f "$T/noaccess.alice"; : > "$T/gh.log"; touch "$T/apierr"; st tick
+check "API error is not read as no access: bob is tried" "$(assigned bob)" 1
+rm -f "$T/noaccess.bob" "$T/apierr" "$T/state/tm-assign-fail.txt"
 
 # --- no headroom anywhere: the record says why, per account
 export HIVE_NOW=$((now + 200 * 60)); : > "$T/gh.log"
@@ -181,6 +199,10 @@ check "assign refuses a closed issue" "$(st order assign 11 bob | cut -c1-8)" "R
 check "assign refuses a number GitHub does not know" "$(st order assign 99 bob | cut -c1-8)" "REFUSED:"
 echo '{"number":5,"state":"open","assignees":[]}' > "$T/issue-5.json"; touch "$T/edit.noop"
 check "assign that did not take effect is refused" "$(st order assign 5 bob | cut -c1-8)" "REFUSED:"; rm -f "$T/edit.noop"
+echo '{"number":5,"state":"open","assignees":[]}' > "$T/issue-5.json"; touch "$T/noaccess.bob"; : > "$T/gh.log"
+check "order assign without repo access is refused with the reason" "$(st order assign 5 bob | grep -c '^REFUSED: bob has no repo access')" 1
+check "order assign without repo access changes nothing" "$(grep -c 'issue edit' "$T/gh.log")" 0
+rm -f "$T/noaccess.bob"
 touch "$T/edit.fail"; check "failed assign is refused" "$(st order assign 5 bob | cut -c1-8)" "REFUSED:"; rm -f "$T/edit.fail"
 echo '{"number":5,"state":"open","assignees":[{"login":"bob"}]}' > "$T/issue-5.json"; : > "$T/calls.log"
 check "order release" "$(st order release 5)" "OK: released #5 (was bob)"
@@ -235,7 +257,8 @@ git -C "$T/root" branch feat/issue-41-started
 { grep -v '|dave|USAGE|' "$T/inbox.keep"; beacon "$now" dave 100 0; } > "$T/state/msg-inbox.log"
 rm -f "$T/state/tm-capped.txt" "$T/state/tm-takeback.log"; : > "$T/gh.log"
 tb() { HIVE_TM_AUTOASSIGN=0 st tick >/dev/null 2>&1; }
-taken() { grep -c -- "issue edit $1 --repo example/project --remove-assignee $2 --add-assignee alice" "$T/gh.log"; }
+taken() { grep -c -- "issue edit $1 -R example/project --remove-assignee $2 --add-assignee alice" "$T/gh.log"; }
+echo '{"number":40,"state":"open","assignees":[{"login":"dave"}]}' > "$T/issue-40.json"
 tb
 check "takeback: the 100% mark starts now" "$(awk -F'|' '$1 == "dave" { print $2 }' "$T/state/tm-capped.txt")" "$now"
 check "takeback: the record shows cappedSince" "$(j '.workers[] | select(.handle == "dave") | .cappedSince')" "$now"

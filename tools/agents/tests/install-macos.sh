@@ -31,7 +31,7 @@ esac
 exit 0
 EOS
 chmod +x "$T/bin/launchctl" "$T/bin/open" "$T/bin/screen"
-export PATH="$T/bin:$PATH" STUB_LOG="$T/stub.log" SCREEN_LIST="$T/screens" HIVE_LAUNCHAGENTS_DIR="$T/LA" HIVE_WATCHDOG_DIR="$T/hive" HIVE_INSTALL_OS=Darwin HIVE_UID=501
+export PATH="$T/bin:$PATH" STUB_LOG="$T/stub.log" SCREEN_LIST="$T/screens" HIVE_LAUNCHAGENTS_DIR="$T/LA" HIVE_WATCHDOG_DIR="$T/hive" HIVE_INSTALL_OS=Darwin HIVE_WATCHDOG_OS=Darwin HIVE_UID=501   # HIVE_WATCHDOG_OS: on Git Bash hive-install-watchdog.sh would register REAL Task Scheduler tasks (#243)
 hive_require_stub "$T/bin" launchctl open screen
 : > "$STUB_LOG"; : > "$SCREEN_LIST"
 L=local.hive-project-bob-boot; P=$T/LA/$L.plist; C=$T/hive/hive-boot-project-bob.command; S=$T/hive/hive-boot-project-bob.sh
