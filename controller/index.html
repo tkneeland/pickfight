@@ -3881,8 +3881,19 @@
     nextRelaySend = (now - nextRelaySend > RELAY_SEND_INTERVAL_MS ? now : nextRelaySend) + RELAY_SEND_INTERVAL_MS;
     return true;
   }
+  // #1346: back-pressure. When Wi-Fi stalls (iOS power-save sleeps the radio
+  // between bursts) the socket's send buffer keeps filling at 60 packets a
+  // second, and the whole backlog then reaches the host in one burst of stale
+  // positions the host has to play out as delay. Every packet carries the
+  // complete current vector, so while more than SEND_BACKLOG_MAX_BYTES wait
+  // unsent, this frame's packet is skipped: the first frame after the buffer
+  // drains sends the newest value, and nothing is lost.
+  var SEND_BACKLOG_MAX_BYTES = 32;
+  function sendBacklogged(sock) {
+    return typeof sock.bufferedAmount === "number" && sock.bufferedAmount > SEND_BACKLOG_MAX_BYTES;
+  }
   function frame(now) {
-    if (ws && ws.readyState === WebSocket.OPEN) {
+    if (ws && ws.readyState === WebSocket.OPEN && !sendBacklogged(ws)) {
       // Explicit little-endian, because that is what the wire format promises
       // and what the host's decode_float expects. A Float32Array would use
       // platform endianness, which happens to agree on every phone shipping

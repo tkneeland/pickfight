@@ -1353,6 +1353,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"relay_phone_input_queue_catches_up_1270",
 	"relay_phone_polled_first_and_pinged_1270",
 	"phone_page_caps_relay_send_rate_1270",
+	"phone_page_skips_send_while_socket_backlogged_1346",
 	"health_pack_spawns_only_when_someone_is_hurt_1267",
 	"health_pack_heals_first_toucher_to_zero_1267",
 	"health_pack_rides_snapshot_and_joiner_draws_it_1267",
@@ -4534,6 +4535,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_relay_phone_polled_first_and_pinged_1270()
 		"phone_page_caps_relay_send_rate_1270":
 			return _scenario_phone_page_caps_relay_send_rate_1270()
+		"phone_page_skips_send_while_socket_backlogged_1346":
+			return _scenario_phone_page_skips_send_while_socket_backlogged_1346()
 		"health_pack_spawns_only_when_someone_is_hurt_1267":
 			return await _scenario_health_pack_spawns_only_when_someone_is_hurt_1267()
 		"health_pack_heals_first_toucher_to_zero_1267":
@@ -64518,6 +64521,47 @@ func _scenario_phone_page_caps_relay_send_rate_1270() -> Array[String]:
 		var per_sec: float = float(sent) / 10.0
 		if absf(per_sec - 60.0) > 2.0:
 			failures.append("%.0f Hz display: %.1f relay packets a second, want about 60" % [hz, per_sec])
+	_scenario_completed = true
+	return failures
+## Issue #1346, read off controller/index.html as shipped (a headless run has no
+## browser): the phone's per-frame send is skipped while its socket's send
+## buffer holds more than a few packets, so a Wi-Fi stall flushes the newest
+## position rather than a second's worth of stale ones. The input is still sent
+## from requestAnimationFrame on every frame otherwise (LAN) and the pointer
+## handlers stay pointerdown/pointermove with non-passive touch listeners.
+func _scenario_phone_page_skips_send_while_socket_backlogged_1346() -> Array[String]:
+	var failures: Array[String] = []
+	var html: String = FileAccess.get_file_as_string(CONTROLLER_PAGE_PATH)
+	for needle: String in [
+		"var SEND_BACKLOG_MAX_BYTES = 32;",
+		"return typeof sock.bufferedAmount === \"number\" && sock.bufferedAmount > SEND_BACKLOG_MAX_BYTES;",
+		"if (ws && ws.readyState === WebSocket.OPEN && !sendBacklogged(ws)) {",
+		"canvas.addEventListener(\"pointerdown\"",
+		"canvas.addEventListener(\"touchstart\", function (e) { e.preventDefault(); }, { passive: false });",
+	]:
+		if not html.contains(needle):
+			failures.append("the phone page lacks: %s" % needle)
+	var start: int = html.find("function frame(now) {")
+	var end: int = html.find("window.requestAnimationFrame(frame);", start)
+	var body: String = html.substr(start, end - start) if start >= 0 and end > start else ""
+	# The backlog check gates both transports and sits before the relay schedule
+	# is advanced, so a skipped frame does not use up a relay send slot.
+	if body.find("sendBacklogged(ws)") < 0 or body.find("sendBacklogged(ws)") > body.find("relaySendDue(now)"):
+		failures.append("the backlog check does not come before the send schedule")
+	if html.contains("ws.bufferedAmount === 0") or body.contains("setInterval"):
+		failures.append("the send loop must stay on requestAnimationFrame, no timers")
+	# The same rule, simulated: a link that stalls for 1 s at 60 packets a second.
+	# Without the check 60 stale packets flush at once; with it at most a few.
+	var buffered: int = 0
+	var unguarded: int = 0
+	var guarded: int = 0
+	for i in 60:
+		unguarded += 1
+		if buffered <= 32:
+			buffered += 8
+			guarded += 1
+	if unguarded != 60 or guarded > 5:
+		failures.append("simulated 1 s stall queued %d guarded packets (unguarded %d), want a handful" % [guarded, unguarded])
 	_scenario_completed = true
 	return failures
 ## Issue #1267: the director never lays a health pack while nobody is hurt, and
