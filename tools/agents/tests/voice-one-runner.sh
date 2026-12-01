@@ -41,7 +41,7 @@ HIVE_STATE_DIR=$G bash "$AG/windows/hive-supervise.sh" voice 2>>"$T/sup.err" & s
 waitfor standby "$G/voice-status.json"; ok "second checkout's supervisor stands by" $?
 sleep 3   # several standby polls (1 s each): it must stay off the hub while the holder lives
 c=$(conns); [ "$c" = 1 ]; ok "only one runner connects for the account (got $c)" $?
-grep -q "example__project" "$G/voice-status.json"; ok "standby status names the checkout holding the runner" $?
+waitfor "example__project" "$G/voice-status.json"; ok "standby status names the checkout holding the runner" $?   # rewritten every poll; the holder records voice-runner.where just after it starts
 kill -0 "$s2" 2>/dev/null; ok "standby supervisor keeps running (no exit, no crash loop)" $?
 [ ! -e "$G/backoff-voice" ]; ok "standby is not a crash backoff" $?
 

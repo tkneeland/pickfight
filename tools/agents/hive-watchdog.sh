@@ -6,6 +6,9 @@
 # claude except by starting the headless session (hive-at-headless.sh), which is the one always-on session of this machine.
 #   always-on session   hive-at-<repo>-<account>  one headless AT/TM pass loop (hive-at-headless.sh), unless a keepalive
 #                       session (hive-<repo>-<account>) already runs. One session covers the whole studio, not one per game.
+#   beacon              hive-beacon-<repo>-<account>  hive-supervise.sh beacon: the USAGE beacon and the TM tick (hive-tm-tick.sh) every
+#                       5 min. Without it only an interactive status line sends them, so a headless-only machine never ticks and can
+#                       never hold the triagemaster lease (2026-12-01: tommykneeland and agage-JG held no lease while online).
 #   msg, voice          hive-msg-/hive-voice-<repo>-<account>  hive-supervise.sh msg|voice of this install (they exit on their own
 #                       where there is no channel or hub, so a restart attempt each minute is harmless)
 #   automerger          hive-automerge-<repo>-<account>  one per stacked repo, only while this account holds the triagemaster
@@ -56,7 +59,7 @@ tick() {
   fi
   up "hive-at-$NAME-$HIVE_ACCOUNT|hive-at-$HIVE_ACCOUNT|hive-$NAME-$HIVE_ACCOUNT" \
     || start "hive-at-$NAME-$HIVE_ACCOUNT" "always-on session" bash "$HIVE_DIR/hive-at-headless.sh"
-  for n in msg voice; do
+  for n in beacon msg voice; do
     up "$(hive_screen $n)" || start "$(hive_screen $n)" "$n supervisor" bash -c "cd $(printf %q "$ROOT") && exec bash tools/agents/windows/hive-supervise.sh $n"
   done
   while read -r repo; do
@@ -103,5 +106,41 @@ tick() {
   fi
 }
 
+# Self-update (2026-12-01: a machine ran 12-day-old hive code and nothing noticed). Every WATCHDOG_PULL_SECS (default 300) the checkout
+# is pulled, fast-forward only and only while it is idle (on MAIN_BRANCH, no tracked edits: hive_checkout_idle), bounded to 60 s. When
+# the hive version in tools/agents/MANIFEST changes, the daemons this watchdog runs (beacon, msg, voice, automergers, channel listeners)
+# are quit so the next tick starts them on the new code, and the watchdog re-execs itself. The headless session restarts itself
+# (hive-at-headless.sh). A checkout that is not idle is never touched: its beacon says hive=<sha>-modified and the hub shows it red.
+WATCHDOG_PULL_SECS=${WATCHDOG_PULL_SECS:-300}
+# the hive code this watchdog (and the daemons it started) runs: compared with the checkout after every pull, so a pull made by
+# someone else (the headless session pulls every minute) still counts as new code
+WD_V0=${HIVE_WATCHDOG_V0-$(hive_manifest_version)}
+self_update() {
+  local after s n
+  if hive_checkout_idle "$ROOT"; then
+    if command -v timeout >/dev/null 2>&1; then timeout 60 git -C "$ROOT" pull -q --ff-only >/dev/null 2>&1
+    else git -C "$ROOT" pull -q --ff-only >/dev/null 2>&1; fi
+  fi
+  after=$(hive_manifest_version)
+  [ -n "$after" ] && [ "$after" != "$WD_V0" ] || return 1
+  log "hive code ${WD_V0:-none} -> $after: restarting this account's daemons on it"
+  # exact names (a handle may be another's hyphen suffix): this install's beacon/msg/voice, and the automergers and channel
+  # listeners this watchdog recorded starting
+  for s in $(hive_screen beacon) $(hive_screen msg) $(hive_screen voice); do up "$s" && stop "$s" "for the new hive code"; done
+  for n in $(cat "$HIVE_STATE/watchdog-automergers" 2>/dev/null); do up "hive-automerge-$n-$HIVE_ACCOUNT" && stop "hive-automerge-$n-$HIVE_ACCOUNT" "for the new hive code"; done
+  for n in $(cat "$HIVE_STATE/watchdog-channels" 2>/dev/null); do up "hive-chan-$n-$HIVE_ACCOUNT" && stop "hive-chan-$n-$HIVE_ACCOUNT" "for the new hive code"; done
+  WD_V0=$after
+  return 0
+}
+
 [ "${1:-}" = --once ] && { tick; exit 0; }
-while true; do tick; sleep 60; done
+[ "${1:-}" = --update-once ] && { self_update; exit $?; }
+last_pull=0
+while true; do
+  tick
+  if [ $(( $(date +%s) - last_pull )) -ge "$WATCHDOG_PULL_SECS" ]; then
+    last_pull=$(date +%s)
+    self_update && exec bash "$HIVE_DIR/hive-watchdog.sh"
+  fi
+  sleep 60
+done

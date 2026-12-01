@@ -36,6 +36,6 @@ echo '{"rate_limits":{"five_hour":{"used_percentage":12,"resets_at":1800000000},
 echo HIVE_MSG_TOPIC=x > "$T/state/msg.conf"
 echo off > "$T/state/ticketmaker"; bash "$AG/hive-at-mode.sh" MT >/dev/null
 bash "$AG/hive-beacon.sh" 2>/dev/null
-grep -q " tmaker=suggestions$" "$T/sent"; ok "beacon: tmaker=<mode>" $?
+grep -Eq " tmaker=suggestions( |$)" "$T/sent"; ok "beacon: tmaker=<mode>" $?
 ! grep -q " mode=" "$T/sent"; ok "beacon: the retired mode= field is gone" $?
 [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

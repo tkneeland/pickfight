@@ -6,6 +6,9 @@ export PATH="$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:$PA
 for v in $(env | grep -o '^CLAUDE[A-Z_]*'); do unset "$v"; done
 . "$(dirname "$0")/hive-env.sh" || exit 1
 cd "$ROOT" || exit 1
+# the hive code this loop runs (tools/agents/MANIFEST): when a pull brings a new version, the pass ends and the loop re-execs itself, so
+# a merged hive fix runs here within minutes instead of whenever someone restarts the machine (2026-12-01)
+HV0=$(hive_manifest_version)
 L=$HOME/.claude/hive/at-headless.log; mkdir -p "${L%/*}"
 # Pass cap (issue #124): a pass ends after PASS_MAX_SECONDS (hive.conf, default 7200) or when the fingerprint of hive.md plus
 # the session prompt changes after a pull, so a long pass never keeps running on stale rules. Every PASS_CHECK_SECONDS
@@ -42,6 +45,7 @@ run_pass() {
     else
       pull_main
       [ "$(hive_pass_fingerprint)" != "$fp0" ] && why="hive.md or the session prompt changed on main"
+      [ -z "$why" ] && [ "$(hive_manifest_version)" != "$HV0" ] && why="the hive code changed on main ($HV0 -> $(hive_manifest_version))"
     fi
     if [ -n "$why" ]; then
       echo "$(date '+%m-%d %I:%M %p') ending pass: $why; starting a fresh one" >> "$L"
@@ -58,6 +62,10 @@ run_pass() {
 while true; do
   [ -f "$HOME/.claude/hive/at-headless.pause" ] && { sleep 60; continue; }   # paused on purpose: no heartbeat, so peers see it silent and succession can move on
   pull_main
+  if [ "$(hive_manifest_version)" != "$HV0" ]; then
+    echo "$(date '+%m-%d %I:%M %p') hive code $HV0 -> $(hive_manifest_version): restarting this loop on it" >> "$L"
+    exec bash "$HIVE_DIR/hive-at-headless.sh"
+  fi
   echo "$(date '+%m-%d %I:%M %p') start" >> "$L"
   pstart=$(date +%s); run_pass; rc=$?
   echo "$(date '+%m-%d %I:%M %p') exit $rc" >> "$L"

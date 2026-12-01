@@ -13,7 +13,7 @@
 HIVE_DIR=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HIVE_DIR/../.." && pwd)
 acct=${1:-${HIVE_ACCOUNT:-}}; [ -n "$acct" ] || acct=$(gh api user -q .login 2>/dev/null)
 [ -n "$acct" ] || { echo "watchdog: no account (pass one, or set HIVE_ACCOUNT, or log in with gh); not generated" >&2; exit 1; }
-name=$(sed -n 's/^REPO=//p' "$ROOT/hive.conf" 2>/dev/null | head -n 1 | tr -d '"'"'"'\r'); name=${name#*/}; name=${name:-${ROOT##*/}}
+name=$(sed -n 's/^REPO=//p' "$ROOT/hive.conf" 2>/dev/null | head -n 1 | sed 's/[[:space:]]*#.*$//' | tr -d '"'"'"'\r'); name=${name#*/}; name=${name:-${ROOT##*/}}
 # Windows (Git Bash): the watchdog is a Task Scheduler task running windows/hive-watchdog.ps1 every minute, registered by
 # windows/hive-install-task.ps1 (also the always-on session and msg/voice watchers, keep-awake). Nothing is started here.
 case ${HIVE_WATCHDOG_OS:-$(uname -s)} in MINGW*|MSYS*|CYGWIN*)
