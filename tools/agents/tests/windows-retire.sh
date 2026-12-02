@@ -20,6 +20,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/hive-retire-test.XXXXXX") && [ -d "$T" ] || { ech
 mk() {
   mkdir -p "$1/tools/agents/windows"
   printf '%s\n' 'sleep 300' > "$1/tools/agents/hive-ship.sh"
+  printf '%s\n' 'sleep 300' > "$1/tools/agents/hive-automerge.sh"
+  printf '%s\n' 'sleep 300' > "$1/tools/agents/hive-msg.sh"
   printf '%s\n' 'case $1 in voice) [ -n "$INNER_PS" ] && powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INNER_PS"; sleep 300;; *) sleep 300;; esac' > "$1/tools/agents/windows/hive-supervise.sh"
 }
 mk "$T/game"; mk "$T/studio"
@@ -80,13 +82,21 @@ Out retire_studio_kept ((\$global:tasks | ForEach-Object { \$_.TaskName }) -cont
 function Spawn([string]\$root, [string]\$kind) { Start-Process -FilePath \$bash -ArgumentList @("--login", "\$root/tools/agents/windows/hive-supervise.sh", \$kind) -WindowStyle Hidden -PassThru }
 \$all = @()
 try {
-  \$anc = Spawn \$game "voice"
-  \$sib = Spawn \$game "msg"; \$stud = Spawn \$studio "beacon"; \$all += \$anc, \$sib, \$stud
+  # everything else first: the voice supervisor (the caller's ancestor) runs its stopper as soon as it starts
+  \$sib = Spawn \$game "msg"; \$stud = Spawn \$studio "beacon"; \$all += \$sib, \$stud
   \$ship = Start-Process -FilePath \$bash -ArgumentList @("--login", "\$game/tools/agents/hive-ship.sh", "42") -WindowStyle Hidden -PassThru; \$all += \$ship
+  # daemons an MSYS bash started carry /c/Users/... (not C:/Users/...) in their command line: still found (2026-12-02: a live move left them)
+  \$gm = "$(W "$T/game" | sed -E 's#^([A-Za-z]):#/\L\1#')"; \$sm = "$(W "$T/studio" | sed -E 's#^([A-Za-z]):#/\L\1#')"
+  \$am = Start-Process -FilePath \$bash -ArgumentList @("--login", "\$gm/tools/agents/hive-automerge.sh") -WindowStyle Hidden -PassThru
+  \$ml = Start-Process -FilePath \$bash -ArgumentList @("--login", "\$gm/tools/agents/hive-msg.sh", "listen") -WindowStyle Hidden -PassThru
+  \$sa = Start-Process -FilePath \$bash -ArgumentList @("--login", "\$sm/tools/agents/hive-automerge.sh") -WindowStyle Hidden -PassThru; \$all += \$am, \$ml, \$sa
+  Start-Sleep -Seconds 2
+  \$anc = Spawn \$game "voice"; \$all += \$anc
   \$deadline = (Get-Date).AddSeconds(40); while (-not (Test-Path "$(W "$T/inner.out")") -and (Get-Date) -lt \$deadline) { Start-Sleep -Milliseconds 300 }
   Start-Sleep -Seconds 1
   \$listed = @((Get-Content "$(W "$T/inner.out")" -ErrorAction SilentlyContinue) -split ",")
   Out inner_ran (Test-Path "$(W "$T/inner.out")")
+  Out msys_game_stopped ((-not (Alive \$am)) -and (-not (Alive \$ml))); Out msys_game_listed ((\$listed -contains "\$(\$am.Id)") -and (\$listed -contains "\$(\$ml.Id)")); Out msys_studio_alive (Alive \$sa)
   Out ship_alive (Alive \$ship); Out ship_listed (\$listed -contains "\$(\$ship.Id)")
   Out ancestor_alive (Alive \$anc); Out sibling_alive (Alive \$sib); Out studio_proc_alive (Alive \$stud)
   Out sibling_listed (\$listed -contains "\$(\$sib.Id)")
@@ -121,6 +131,8 @@ check "Stop-HiveInstallProcs ran from inside the game's own process tree" "$(g i
 check "a sibling process of the game is stopped" "$(g sibling_alive)$(g sibling_listed)" "FalseTrue"
 check "the caller's ancestors are never stopped" "$(g ancestor_alive)$(g ancestor_listed)" "TrueFalse"
 check "a worker script (fake hive-ship.sh) under the game root survives" "$(g ship_alive)$(g ship_listed)" "TrueFalse"
+check "MSYS-form (/c/Users/...) daemons of the game (automerge, msg listen) are stopped" "$(g msys_game_stopped)$(g msys_game_listed)" "TrueTrue"
+check "the studio's MSYS-form daemon is untouched" "$(g msys_studio_alive)" "True"
 check "the studio's process is untouched" "$(g studio_proc_alive)" "True"
 check "move due: never tried" "$(g due_first)" "True"
 check "move due: last try older than 30 min" "$(g due_old)" "True"

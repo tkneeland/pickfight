@@ -36,6 +36,18 @@ $rootU = $root.Replace("\", "/")
 $tm = (Invoke-Bash "cd '$rootU' && . tools/agents/hive-env.sh >/dev/null 2>&1; hive_is_triagemaster && echo 1" | Select-Object -Last 1) -eq "1"
 if ($env:HIVE_NO_START) { Write-Host "HIVE_NO_START set: nothing started"; exit 0 }
 
+# Self-update pull (2026-12-02): the watchdog pulls its own idle checkout every WATCHDOG_PULL_SECS (default 300), as hive-watchdog.sh does, so
+# self-update never depends on a keepalive running current code (a keepalive older than Update-Repo never pulled). Idle-only, 60 s bound;
+# a pull that brings a new MANIFEST version is picked up by the restart just below.
+$pullEvery = if ($env:WATCHDOG_PULL_SECS -match '^\d+$') { [int]$env:WATCHDOG_PULL_SECS } else { 300 }
+$pullMark = Join-Path $stateDir ".watchdog-pull-tried"
+$pullSince = $null; if (Test-Path $pullMark) { $pullSince = [double]((Get-Date) - (Get-Item $pullMark).LastWriteTime).TotalSeconds }
+if (Test-PullDue $pullSince $pullEvery) {
+  Set-Content -Path $pullMark -Value (Get-Date -Format s)
+  $pr = Invoke-IdlePull $root $bash (Join-Path $here "..\hive-env.sh")
+  if ($pr -ne "busy") { Write-Host "checkout pull: $pr" }
+}
+
 # Self-update restart (2026-12-01): the keepalive pulls the idle checkout; when tools/agents/MANIFEST names a new claude-hive version,
 # this account's beacon, msg, voice and merger supervisors are stopped so the starts below run the new code (the session restarts
 # itself onto new rules or code at its next pass: hive-keepalive.ps1). The version last started is kept in watchdog-hive-version.
@@ -54,6 +66,20 @@ if ($ver -and $ver -ne $prevVer) {   # no record yet (first run on this code) co
   Write-Host "hive code $(if ($prevVer) { $prevVer } else { "unknown" }) -> $ver : restarted this account's daemons on it"
 }
 if ($ver) { Set-Content -Path $verFile -Value $ver -NoNewline }
+
+# The keepalive reads its script once and loops, so a new version never reaches it (2026-12-02: a keepalive from 11-17 still ran code from
+# before Update-Repo). On a version change mark a restart; it happens between passes (keepalive-status.json "waiting"), or after
+# 30 minutes regardless. It stops this install's keepalive tree; the session task (every 5 minutes) starts it fresh on the new code.
+$kaPend = Join-Path $stateDir ".keepalive-restart-pending"
+if ($ver -and $ver -ne $prevVer) { Set-Content -Path $kaPend -Value (Get-Date -Format s) }
+if (Test-Path $kaPend) {
+  $kaAge = [double]((Get-Date) - (Get-Item $kaPend).LastWriteTime).TotalSeconds
+  if (Test-KeepaliveRestartReady (Get-HiveKeepaliveState $stateDir) $kaAge 1800) {
+    $kaN = Stop-HiveKeepalive (Split-Path -Parent $here) $Account
+    Remove-Item $kaPend -Force -ErrorAction SilentlyContinue
+    if ($kaN -gt 0) { Write-Host "stopped the keepalive for the new hive code (the session task starts it again within 5 minutes)" }
+  }
+}
 
 foreach ($kind in @("beacon", "msg", "voice")) { & (Join-Path $here "hive-start.ps1") -Account $Account -Only $kind | Out-Null }
 
