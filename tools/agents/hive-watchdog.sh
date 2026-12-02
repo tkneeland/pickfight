@@ -71,8 +71,9 @@ EOF
     [ -n "$repo" ] || continue
     stacked+="${repo#*/} "
     n=$(hive_automerger_screen "$repo")
-    # the repo's own channel (no hive install of its own): a listener while this account holds the role, else stopped
-    if ! own_hive "$repo" >/dev/null; then
+    # every other stacked repo's channel: a listener while this account holds the role, else stopped. One watchdog runs per machine
+    # and account (from the studio checkout, #290), so no other checkout's watchdog listens for a repo with a hive install of its own.
+    if [ "$(lc "$repo")" != "$(lc "${REPO:-}")" ]; then
       chan_slug=${repo//\//__}; chan_dir=$HOME/.claude/hive/$chan_slug/$HIVE_ACCOUNT; c=hive-chan-${repo#*/}-$HIVE_ACCOUNT
       if [ $tm = 1 ] && grep -qs '^HIVE_MSG_TOPIC=.' "$chan_dir/msg.conf"; then
         up "$c" || {
@@ -138,11 +139,27 @@ self_update() {
   return 0
 }
 
+# Studio home (#290): a watchdog running from a game checkout hands this machine's hive over to the studio checkout. It starts
+# hive-home-studio.sh in its own detached screen (that script stops this watchdog's screen, so it must not run in this tree), at
+# most every HOME_STUDIO_SECS (default 1800) while it has not happened: until the studio has a hive install it exits 3 and this
+# watchdog keeps running everything as before. HIVE_HOME_GAME=1 keeps a machine on its game checkout.
+HOME_STUDIO_SECS=${HOME_STUDIO_SECS:-1800}
+home_studio() {
+  [ -n "${STUDIO_REPO:-}" ] && [ "$(lc "${REPO:-}")" != "$(lc "$STUDIO_REPO")" ] && [ "${HIVE_HOME_GAME:-0}" != 1 ] || return 0
+  [ -f "$HIVE_DIR/hive-home-studio.sh" ] && command -v screen >/dev/null 2>&1 || return 0
+  local m=$HIVE_STATE/.home-studio-tried
+  [ -f "$m" ] && [ "$(hive_file_age "$m")" -lt "$HOME_STUDIO_SECS" ] && return 0
+  up "hive-home-$HIVE_ACCOUNT" && return 0
+  touch "$m"
+  start "hive-home-$HIVE_ACCOUNT" "the move to the studio checkout" bash "$HIVE_DIR/hive-home-studio.sh" "$HIVE_ACCOUNT"
+}
+
 [ "${1:-}" = --once ] && { tick; exit 0; }
 [ "${1:-}" = --update-once ] && { self_update; exit $?; }
 last_pull=0
 while true; do
   tick
+  home_studio
   if [ $(( $(date +%s) - last_pull )) -ge "$WATCHDOG_PULL_SECS" ]; then
     last_pull=$(date +%s)
     self_update && exec bash "$HIVE_DIR/hive-watchdog.sh"

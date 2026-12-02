@@ -21,6 +21,15 @@ for a in "$@"; do case $a in --uninstall) un=1;; -*) echo "usage: hive-install-m
 [ "${HIVE_INSTALL_OS:-$(uname -s)}" = Darwin ] || { echo "hive-install-macos: macOS only (Linux: systemd/, Windows: windows/hive-install-task.ps1)" >&2; exit 1; }
 acct=${acct:-${HIVE_ACCOUNT:-}}; [ -n "$acct" ] || acct=$(gh api user -q .login 2>/dev/null)
 [ -n "$acct" ] || { echo "hive-install-macos: no account (pass one, or set HIVE_ACCOUNT, or log in with gh)" >&2; exit 1; }
+# Studio home (#290): run in a game whose studio is set, the machine's hive moves to the studio checkout (hive-home-studio.sh);
+# until the studio has a hive install (exit 3), or with HIVE_HOME_GAME=1, this game's launchers are generated as before.
+_conf() { sed -n "s/^$1=//p" "$ROOT/hive.conf" 2>/dev/null | head -n 1 | sed 's/[[:space:]]*#.*$//' | tr -d '"'"'"'\r'; }
+_lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+if [ "$un" != 1 ] && [ "${HIVE_HOME_GAME:-0}" != 1 ] && [ -n "$(_conf STUDIO_REPO)" ] && [ "$(_lc "$(_conf REPO)")" != "$(_lc "$(_conf STUDIO_REPO)")" ] && [ -f "$HIVE_DIR/hive-home-studio.sh" ]; then
+  bash "$HIVE_DIR/hive-home-studio.sh" "$acct"; rc=$?
+  [ "$rc" = 3 ] || exit "$rc"
+  export HIVE_HOME_GAME=1
+fi
 name=$(sed -n 's/^REPO=//p' "$ROOT/hive.conf" 2>/dev/null | head -n 1 | sed 's/[[:space:]]*#.*$//' | tr -d '"'"'"'\r'); name=${name#*/}; name=${name:-${ROOT##*/}}
 D=${HIVE_WATCHDOG_DIR:-$HOME/.claude/hive}; LA=${HIVE_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}
 LABEL=local.hive-$name-$acct-boot; PLIST=$LA/$LABEL.plist

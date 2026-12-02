@@ -12,7 +12,7 @@
 HIVE_TEST_SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 HIVE_FIX_GUILD=3000000000000000000; HIVE_FIX_BUGS=3000000000000000001; HIVE_FIX_DEV=3000000000000000002
 # a test never scans the real machine for leftover hive processes (hive_orphans_stop); tests/orphans-stop.sh sets its own
-export HIVE_ORPHAN_PPIDS=none
+export HIVE_ORPHAN_PPIDS=none HIVE_HOME_GAME=1
 hive_fixture() {
   local d=$1/repo extra=${2:-} h r n res
   mkdir -p "$d/tools/agents/accounts" || return 1

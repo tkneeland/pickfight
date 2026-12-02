@@ -28,6 +28,10 @@ screen -dmS $tag bash -c "exec -a $M-screened sleep 300"; waitfor "$M-screened"
 # a daemon whose parent is alive (this test): stays
 bash -c "exec -a $M-owned sleep 300" & owned=$!; waitfor "$M-owned"
 
+# a leftover in a process group led by a live bystander outside its tree (as when planted from a shell): the bystander stays
+perl -e 'setpgrp(0,0); if (fork == 0) { if (fork == 0) { exec {"sleep"} "'"$M"'-grouped", 300 } exit 0 } exec {"sleep"} "'"$M"'-bystander", 300' &
+bystander=$!; waitfor "$M-grouped"; waitfor "$M-bystander"
+
 reaper=$(ps -o ppid= -p "$(pidof_m "$M-root")" | tr -d ' ')
 out=$(HIVE_ORPHAN_PPIDS="$reaper" HIVE_SCREEN_STOP_SECS=1 hive_orphans_stop)
 sleep 0.5
@@ -36,8 +40,10 @@ check "its child is stopped too" "$(alive "$M-kid")" gone
 check "a leftover ignoring TERM is killed" "$(alive "$M-stubborn")" gone
 check "a daemon in its screen stays" "$(alive "$M-screened")" alive
 check "a daemon with a live parent stays" "$(alive "$M-owned")" alive
-check "each leftover is reported" "$(printf '%s\n' "$out" | grep -c "$M")" 2
+check "a leftover in a bystander's group is stopped" "$(alive "$M-grouped")" gone
+check "the bystander leading that group stays" "$(alive "$M-bystander")" alive
+check "each leftover is reported" "$(printf '%s\n' "$out" | grep -c "$M")" 3
 out=$(HIVE_ORPHAN_PPIDS="$reaper" hive_orphans_stop)
 check "nothing left: reports nothing" "$out" ""
-kill "$owned" 2>/dev/null
+kill "$owned" "$bystander" 2>/dev/null; wait 2>/dev/null
 echo "orphans-stop: $pass passed, $fail failed"; [ "$fail" = 0 ]

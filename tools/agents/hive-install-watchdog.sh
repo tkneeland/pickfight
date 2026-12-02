@@ -13,6 +13,15 @@
 HIVE_DIR=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HIVE_DIR/../.." && pwd)
 acct=${1:-${HIVE_ACCOUNT:-}}; [ -n "$acct" ] || acct=$(gh api user -q .login 2>/dev/null)
 [ -n "$acct" ] || { echo "watchdog: no account (pass one, or set HIVE_ACCOUNT, or log in with gh); not generated" >&2; exit 1; }
+# Studio home (#290): run in a game whose studio is set, the machine's hive moves to the studio checkout (hive-home-studio.sh);
+# until the studio has a hive install (exit 3), or with HIVE_HOME_GAME=1, this game's launchers are generated as before.
+_conf() { sed -n "s/^$1=//p" "$ROOT/hive.conf" 2>/dev/null | head -n 1 | sed 's/[[:space:]]*#.*$//' | tr -d '"'"'"'\r'; }
+_lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+if [ "${HIVE_HOME_GAME:-0}" != 1 ] && [ -n "$(_conf STUDIO_REPO)" ] && [ "$(_lc "$(_conf REPO)")" != "$(_lc "$(_conf STUDIO_REPO)")" ] && [ -f "$HIVE_DIR/hive-home-studio.sh" ]; then
+  bash "$HIVE_DIR/hive-home-studio.sh" "$acct"; rc=$?
+  [ "$rc" = 3 ] || exit "$rc"
+  export HIVE_HOME_GAME=1
+fi
 name=$(sed -n 's/^REPO=//p' "$ROOT/hive.conf" 2>/dev/null | head -n 1 | sed 's/[[:space:]]*#.*$//' | tr -d '"'"'"'\r'); name=${name#*/}; name=${name:-${ROOT##*/}}
 # Windows (Git Bash): the watchdog is a Task Scheduler task running windows/hive-watchdog.ps1 every minute, registered by
 # windows/hive-install-task.ps1 (also the always-on session and msg/voice watchers, keep-awake). Nothing is started here.
