@@ -31,7 +31,9 @@ esac
 exit 0
 EOS
 chmod +x "$T/bin/launchctl" "$T/bin/open" "$T/bin/screen"
-export PATH="$T/bin:$PATH" STUB_LOG="$T/stub.log" SCREEN_LIST="$T/screens" HIVE_LAUNCHAGENTS_DIR="$T/LA" HIVE_WATCHDOG_DIR="$T/hive" HIVE_INSTALL_OS=Darwin HIVE_WATCHDOG_OS=Darwin HIVE_UID=501   # HIVE_WATCHDOG_OS: on Git Bash hive-install-watchdog.sh would register REAL Task Scheduler tasks (#243)
+REAL_LOG="$HOME/.claude/hive/login-start.log"; REAL_LOG_N=$(wc -l < "$REAL_LOG" 2>/dev/null | tr -d ' ')
+mkdir -p "$T/home/.claude/hive"
+export PATH="$T/bin:$PATH" STUB_LOG="$T/stub.log" SCREEN_LIST="$T/screens" HIVE_LAUNCHAGENTS_DIR="$T/LA" HIVE_WATCHDOG_DIR="$T/hive" HIVE_INSTALL_OS=Darwin HIVE_WATCHDOG_OS=Darwin HIVE_UID=501 HOME="$T/home"   # HOME: the generated .command/.sh append to $HOME/.claude/hive/login-start.log (wrote the real log, 2026-12-02). # HIVE_WATCHDOG_OS: on Git Bash hive-install-watchdog.sh would register REAL Task Scheduler tasks (#243)
 hive_require_stub "$T/bin" launchctl open screen
 : > "$STUB_LOG"; : > "$SCREEN_LIST"
 L=local.hive-project-bob-boot; P=$T/LA/$L.plist; C=$T/hive/hive-boot-project-bob.command; S=$T/hive/hive-boot-project-bob.sh
@@ -112,4 +114,5 @@ out=$(bash "$AG/hive-install-macos.sh" bob 2>&1); check "macos install with comm
 check "boot agent named from REPO" "$([ -f "$P" ] && echo there || echo gone)" there
 mv "$AG/../../hive.conf.bak" "$AG/../../hive.conf"; rm -f "$AG/../../hive.conf.x"
 
+check "the real login log is never written" "$(wc -l < "$REAL_LOG" 2>/dev/null | tr -d ' ')" "$REAL_LOG_N"
 echo "install-macos: $pass passed, $fail failed"; [ "$fail" = 0 ]

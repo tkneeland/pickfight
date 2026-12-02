@@ -75,3 +75,20 @@ if (-not $NoSession) {
   Write-Host "Registered '$sname' (logon + every 5 min); the AT session now runs with no terminal open."
   if (-not $SkipPermissions) { Write-Host "Note: the session uses your Claude permission rules; add -SkipPermissions to run it unattended with all prompts bypassed." }
 }
+
+# Installed from the studio checkout (#290): the studio is this machine's hive home, so this account's tasks and processes of the games
+# beside it are retired (the same retire hive-home-studio.sh runs when a game hands over). Only when this install IS the studio
+# (REPO equals STUDIO_REPO in its hive.conf), its watchdog task was just registered, and HIVE_HOME_GAME is not 1.
+. (Join-Path $here "hive-common.ps1")
+$thisRoot = (Resolve-Path (Join-Path $here "..\..\..")).Path
+$thisConf = Join-Path $thisRoot "hive.conf"
+$thisRepo = Get-HiveConfValue $thisConf "REPO"; $studioRepo = Get-HiveConfValue $thisConf "STUDIO_REPO"
+$homeGame = if ($env:HIVE_HOME_GAME) { $env:HIVE_HOME_GAME } else { Get-HiveConfValue $thisConf "HIVE_HOME_GAME" }
+if (-not $NoWatchdog -and $thisRepo -and $studioRepo -and $thisRepo.ToLower() -eq $studioRepo.ToLower() -and $homeGame -ne "1") {
+  foreach ($d in @(Get-ChildItem -Path (Split-Path -Parent $thisRoot) -Directory -ErrorAction SilentlyContinue)) {
+    if ($d.FullName -eq $thisRoot -or -not (Test-Path (Join-Path $d.FullName "tools\agents\windows\hive-install-task.ps1"))) { continue }
+    foreach ($n in @(Remove-HiveTasksFor $Account $d.FullName)) { Write-Host "retired '$n' (this machine's hive now runs from the studio)" }
+    $gone = @(Stop-HiveInstallProcs $d.FullName $Account)
+    if ($gone.Count -gt 0) { Write-Host "stopped $($gone.Count) process(es) of $($d.Name)" }
+  }
+}
