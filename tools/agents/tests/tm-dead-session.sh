@@ -96,6 +96,16 @@ healthy; out=$(tick); check "8 the Windows crash loop drops the lease" "$out" "n
 hp end "$(( $(date +%s) - 100 ))" - "$T/win.log" >/dev/null; check "8 a pass that ran 100s resets" "$(shorts)" 0
 echo 2 > "$S/.tm-pass-short"; hp end "$(date +%s)" "cap" "$T/win.log" >/dev/null; check "8 a pass the keepalive ended itself resets" "$(shorts)" 0
 echo 2 > "$S/.tm-pass-short"; hp alive; check "8 alive resets" "$(shorts)" 0
+# 9 a short pass that worked is not a crash (2026-12-02: idle "nothing to do" passes end in under 60 s and dropped a working TM lease)
+echo 2 > "$S/.tm-pass-short"; hp start; ps=$(cat "$S/.tm-pass-start"); hp done; hp end "$ps" - "$T/win.log" >/dev/null
+check "9 a short pass that ran hive-pass.sh done resets" "$(shorts)" 0
+echo 2 > "$S/.tm-pass-short"; hp start; ps=$(cat "$S/.tm-pass-start"); touch "$S/tm-note.json"; hp end "$ps" - "$T/win.log" >/dev/null
+check "9 a short pass that wrote a TM note resets" "$(shorts)" 0
+rm -f "$S/tm-note.json"; echo 1 > "$S/.tm-pass-short"; hp start; ps=$(cat "$S/.tm-pass-start"); hp end "$ps" - "$T/win.log" >/dev/null
+check "9 start clears the last pass's done: a short pass with no sign of work still counts" "$(shorts)" 2
+touch -t 202001010000 "$S/tm-note.json" 2>/dev/null; hp start; ps=$(cat "$S/.tm-pass-start"); hp end "$ps" - "$T/win.log" >/dev/null
+check "9 a note from before the pass does not count" "$(shorts)" 3
+check "9 the session prompt ends every pass with hive-pass.sh done" "$(grep -c 'hive-pass.sh done' "$AG/hive-session-prompt.md")" 1
 check "8 hive-keepalive.ps1 calls hive-pass.sh start, alive and end" "$(grep -c 'passSh \(start\|alive\|end\)' "$AG/windows/hive-keepalive.ps1")" 3
 
 echo "tm-dead-session: $pass passed, $fail failed"

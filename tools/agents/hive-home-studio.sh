@@ -11,7 +11,7 @@
 #   1 the studio checkout: $HIVE_CHECKOUT_DIR/<studio name> (beside the games), cloned when missing, pulled when idle. It must
 #     have a hive install (tools/agents, hive.conf naming STUDIO_REPO); without one: exit 3 and nothing changes.
 #   2 carries this account's machine config into the studio state dir, never overwriting: msg.conf (the studio-wide channel
-#     topic), discord.conf and discord-bot-id (the bot), topic-key, hub-link, triagemaster.
+#     topic), discord.conf and discord-bot-id (the bot), topic-key, hub-link, triagemaster, keepalive-args.txt (the unattended session's allowlist).
 #   3 generates the studio launchers (hive-install-watchdog.sh; macOS: hive-install-macos.sh, the boot LaunchAgent) and starts
 #     the studio watchdog.
 #   4 retires this game's: its boot LaunchAgent (macOS), launchers, and screens (watchdog, boot, always-on session, beacon, msg,
@@ -51,6 +51,17 @@ mkdir -p "$SSTATE" || exit 1
 for f in msg.conf discord.conf discord-bot-id topic-key hub-link triagemaster; do
   [ -f "$HIVE_STATE/$f" ] && [ ! -e "$SSTATE/$f" ] && cp -p "$HIVE_STATE/$f" "$SSTATE/$f" && say "carried $f into the studio state"
 done
+
+# the unattended session's allowlist (keepalive-args.txt: --allowedTools, --permission-mode, --add-dir <state>) is per machine and never
+# committed; the studio session needs it or every hive script is refused in the headless run and its passes end in under a minute (the
+# 2026-12-02 Windows test: three short passes, a crash loop). Same never-overwrite rule; its --add-dir names the game's state dir, so
+# that path is rewritten to the studio's.
+if [ -f "$HIVE_STATE/keepalive-args.txt" ] && [ ! -e "$SSTATE/keepalive-args.txt" ]; then
+  _sslug=${STUDIO_REPO//\//__}
+  # either separator: Windows writes C:\Users\x\.claude\hive\<slug>\<acct> (or C:/...); the one found is kept
+  sed -E "s#hive([/\\\\])$HIVE_SLUG([/\\\\])$HIVE_ACCOUNT#hive\\1$_sslug\\2$HIVE_ACCOUNT#g" "$HIVE_STATE/keepalive-args.txt" > "$SSTATE/keepalive-args.txt" \
+    && say "carried keepalive-args.txt into the studio state"
+fi
 
 # 3 the studio launchers, then its watchdog
 ( cd "$S" && HIVE_ACCOUNT=$HIVE_ACCOUNT HIVE_WATCHDOG_DIR=$D bash tools/agents/hive-install-watchdog.sh "$HIVE_ACCOUNT" ) >/dev/null \
