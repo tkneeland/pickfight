@@ -57,6 +57,27 @@ if ($ver) { Set-Content -Path $verFile -Value $ver -NoNewline }
 
 foreach ($kind in @("beacon", "msg", "voice")) { & (Join-Path $here "hive-start.ps1") -Account $Account -Only $kind | Out-Null }
 
+# Studio home (#290, the twin of home_studio() in hive-watchdog.sh): while this install is a game whose hive.conf names a studio, move the
+# machine's hive to the studio checkout (hive-home-studio.sh: studio tasks registered, then this game's tasks and processes retired).
+# Tried at most every 30 min (HOME_STUDIO_SECS), detached, never twice at once. The script decides for itself (exit 3: the studio has no
+# hive install yet) and is a no-op once moved; after the move this game's watchdog task is gone, so this ends by itself.
+# HIVE_HOME_GAME=1 (env or hive.conf) keeps the machine on its game.
+$homeScript = Join-Path (Split-Path -Parent $here) "hive-home-studio.sh"
+if (Test-Path $homeScript) {
+  $conf = Join-Path $root "hive.conf"
+  $homeGame = if ($env:HIVE_HOME_GAME) { $env:HIVE_HOME_GAME } else { Get-HiveConfValue $conf "HIVE_HOME_GAME" }
+  $mark = Join-Path $stateDir ".home-studio-tried"
+  $homeEvery = if ($env:HOME_STUDIO_SECS -match '^\d+$') { [int]$env:HOME_STUDIO_SECS } else { 1800 }
+  $homeRunning = [bool](Get-CimInstance Win32_Process -Filter "Name = 'bash.exe'" -ErrorAction SilentlyContinue | Where-Object { "$($_.CommandLine)" -match 'hive-home-studio\.sh' } | Select-Object -First 1)
+  $since = $null; if (Test-Path $mark) { $since = [double]((Get-Date) - (Get-Item $mark).LastWriteTime).TotalSeconds }
+  if (Test-HomeStudioDue (Get-HiveConfValue $conf "REPO") (Get-HiveConfValue $conf "STUDIO_REPO") "$homeGame" $homeRunning $since $homeEvery) {
+    Set-Content -Path $mark -Value (Get-Date -Format s)
+    [void](Start-Process -FilePath $bash -ArgumentList @("--login", "$agents/hive-home-studio.sh", $Account) -WindowStyle Hidden -PassThru `
+      -RedirectStandardOutput (Join-Path $stateDir "home-studio.out") -RedirectStandardError (Join-Path $stateDir "home-studio.err"))
+    Write-Host "started the move to the studio checkout (hive-home-studio.sh)"
+  }
+}
+
 $names = @($repos | ForEach-Object { ($_ -split "/")[-1] })
 # a repo that left the stack: stop its merger
 Get-ChildItem -Path $stateDir -Filter "wd-automerge-*.pid" -ErrorAction SilentlyContinue | ForEach-Object {

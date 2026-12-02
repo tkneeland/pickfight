@@ -126,3 +126,74 @@ function Stop-HiveDaemonsByCommandLine([string]$AgentsDir, [string[]]$Kinds = @(
   if ($procs.Count -gt 0) { Start-Sleep -Milliseconds 800; $script:HeldLocks = $null }   # the cached lock list named the daemons just stopped
   return $stopped
 }
+
+# ---- retire a game's hive install on this machine (claude-hive #290) ----
+# The machine's hive moves from a game checkout to the studio checkout. These find what the game's install left on this machine:
+# its scheduled tasks and its processes. Both are keyed by PATH, never by name: an older install registered tasks without the repo in
+# their name, and the studio's own tasks can never match because they point into another checkout.
+function Get-HiveTaskActionText($Task) { return (($Task.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join " ").Replace("/", "\") }
+function Get-HiveTasksFor([string]$Account, [string]$Root) {
+  # hive tasks whose action runs a script of the install at $Root for $Account
+  $needle = ((Join-Path $Root "tools\agents\windows").TrimEnd("\") + "\").Replace("/", "\")
+  $acctRe = '(?i)-Account\s+"?' + [regex]::Escape($Account) + '"?(\s|$)'
+  $found = @()
+  foreach ($t in @(Get-ScheduledTask | Where-Object { $_.TaskName -like "hive*" })) {
+    $text = Get-HiveTaskActionText $t
+    if ($text.IndexOf($needle, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and $text -match $acctRe) { $found += $t }
+  }
+  return $found
+}
+function Remove-HiveTasksFor([string]$Account, [string]$Root) {
+  # stops (if running) and unregisters them; returns the names removed
+  $removed = @()
+  foreach ($t in @(Get-HiveTasksFor $Account $Root)) {
+    try { Stop-ScheduledTask -TaskName $t.TaskName -ErrorAction SilentlyContinue } catch { }
+    Unregister-ScheduledTask -TaskName $t.TaskName -Confirm:$false -ErrorAction Stop
+    $removed += $t.TaskName
+  }
+  return $removed
+}
+function Stop-HiveInstallProcs([string]$Root, [string]$Account = "") {
+  # the install's LONG-RUNNING pieces at $Root only (supervisors, the voice runner, the keepalive, the watchdog and start scripts,
+  # the automergers, the triage watcher), trees included (the headless claude is a child of hive-keepalive.ps1). Anything else that
+  # names <Root>/tools/agents/ (a worker's or a human's hive-ship.sh, hive-claim.sh, ...) is left alone: after the move they still
+  # run there. Never this process or one of its ancestors: the move is launched from the game's own watchdog or installer. With
+  # $Account, a process that names another account is left alone. Returns the pids stopped.
+  $needle = ((Join-Path $Root "tools\agents").TrimEnd("\") + "\").Replace("\", "/")
+  $daemonRe = '(?i)' + [regex]::Escape($needle) + '(windows/hive-(supervise\.sh|keepalive\.ps1|watchdog\.ps1|start\.ps1)|hive-voice\.mjs|hive-automerge(-stack)?\.sh|hive-triage-watch\.sh)(\s|"|''|$)'
+  $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+  $skip = @{}; $id = $PID
+  while ($id -and -not $skip.ContainsKey([int]$id)) {
+    $skip[[int]$id] = $true
+    $p = $all | Where-Object { $_.ProcessId -eq $id } | Select-Object -First 1
+    $id = if ($p) { [int]$p.ParentProcessId } else { 0 }
+  }
+  $stopped = @()
+  foreach ($p in $all) {
+    if ($skip.ContainsKey([int]$p.ProcessId)) { continue }
+    if ($p.Name -notin @("bash.exe", "node.exe", "powershell.exe", "pwsh.exe", "conhost.exe")) { continue }
+    $cl = "$($p.CommandLine)".Replace("\", "/")
+    if ($cl -notmatch $daemonRe) { continue }
+    if ($Account -and $cl -match '(?i)-Account\s+"?([\w-]+)' -and $Matches[1] -ne $Account) { continue }
+    Stop-HiveTree ([int]$p.ProcessId); $stopped += [int]$p.ProcessId
+  }
+  return $stopped
+}
+# Test-HomeStudioDue: the game watchdog's trigger for the move (hive-watchdog.sh home_studio(), #290): while this install is a game
+# with a studio, HIVE_HOME_GAME is not 1, the move is not already running, and the last try is older than $EverySecs.
+function Test-HomeStudioDue([string]$Repo, [string]$StudioRepo, [string]$HomeGame, [bool]$Running, [Nullable[double]]$SecsSinceTry, [int]$EverySecs = 1800) {
+  if (-not $StudioRepo) { return $false }
+  if ($Repo.ToLower() -eq $StudioRepo.ToLower()) { return $false }
+  if ($HomeGame -eq "1") { return $false }
+  if ($Running) { return $false }
+  if ($null -ne $SecsSinceTry -and $SecsSinceTry -lt $EverySecs) { return $false }
+  return $true
+}
+function Get-HiveConfValue([string]$ConfFile, [string]$Key) {
+  # KEY=value of a hive.conf (shell-sourceable): comment and quotes stripped, the first assignment wins; "" when absent
+  if (-not (Test-Path $ConfFile)) { return "" }
+  foreach ($line in @(Get-Content $ConfFile -ErrorAction SilentlyContinue)) {
+    if ($line -match ('^' + [regex]::Escape($Key) + '=(.*)$')) { return (($Matches[1] -replace '\s+#.*$', '') -replace '["'']', '').Trim() }
+  }
+  return ""
+}
