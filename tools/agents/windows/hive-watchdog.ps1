@@ -46,6 +46,11 @@ $prevVer = if (Test-Path $verFile) { (Get-Content $verFile -Raw).Trim() } else {
 if ($ver -and $ver -ne $prevVer) {   # no record yet (first run on this code) counts as new: supervisors may predate it
   foreach ($kind in @("beacon", "msg", "voice", "automerge")) { $f = Join-Path $stateDir "$kind.pid"; if (Test-Path $f) { Stop-Pid $f } }
   Get-ChildItem -Path $stateDir -Filter "wd-*.pid" -ErrorAction SilentlyContinue | ForEach-Object { Stop-Pid $_.FullName }
+  # (#289) the pid files only reach a daemon that wrote one with identity (#228). A supervisor older than that has an empty or bare file,
+  # which Stop-Pid rightly will not kill, so a pre-#185 voice runner stayed on the air for hours after a pull and the hub never saw this
+  # machine's TM tick. Also stop this install's daemons by command line (its own windows/hive-supervise.sh <kind>, node on its
+  # hive-voice.mjs); the starts below and the watchers task bring them back on the new code.
+  [void](Stop-HiveDaemonsByCommandLine (Split-Path -Parent $here) @("beacon", "msg", "voice", "automerge"))
   Write-Host "hive code $(if ($prevVer) { $prevVer } else { "unknown" }) -> $ver : restarted this account's daemons on it"
 }
 if ($ver) { Set-Content -Path $verFile -Value $ver -NoNewline }
