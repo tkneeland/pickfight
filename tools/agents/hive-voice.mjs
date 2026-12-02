@@ -157,6 +157,14 @@ function voicePrompt(ctx, code) {
       "\"why is the hive red\", \"is #N fixed\" and \"did that fix work\" from them; a merged PR alone does not mean fixed. " +
       "When you file a hive bug that shows on the health light, end its body with a line `Live check: <the reason's key prefix>` " +
       "(e.g. tm-quiet, machine-down:<handle>, backoff; never old-code), so the hub can tell whether the fix worked (hive.md rule 33).",
+    "context.handovers lists the last triagemaster handovers, newest first: from whom to whom, when, the rule that picked the new " +
+      "holder (leased: the first account in the members order with a fresh TM tick; eligible: nobody ticks, the first reachable one; " +
+      "soonest-free: everyone at a usage stop) and, for each account ranked above it, why it was passed over. Answer \"why is X the " +
+      "TM\" and \"why did the TM change\" from it, quoting the cause, never with \"can't tell\".",
+    "context.relays lists the questions you relayed to sessions that have no answer yet (who, since when, whether the hub already " +
+      "asked again: it re-asks once after 15 min and says so in the thread after an hour). When a member asks about one, or about a " +
+      "session that seems silent, answer from it: who has not answered and for how long. Never say you can't tell; offer to relay " +
+      "it to the triagemaster instead. An answer that arrives later is posted to the thread by the hub, unprompted.",
     "Never stop at \"I don't know\" or \"the context does not say\". When you cannot find something, say what you checked " +
       "(the context fields, the files, GitHub) and what is missing, then close the gap yourself: file a ticket for it (below) " +
       "or `@relay` the question to the triagemaster, and say which you did. Do not guess.",
