@@ -25,7 +25,7 @@ post() { [ "$HIVE_ARG" = --post ] && [ -z "${HIVE_DRY_RUN:-}" ]; }; HIVE_ARG=${1
 post_dev() {
   if [ "${DISCORD:-0}" = 1 ] && [ "$PRIVATE" != 1 ]; then
     . "$HIVE_DIR/hive-discord-env.sh"
-    if [ -n "$HIVE_DISCORD_TOKEN" ] && [ -n "$HIVE_DISCORD_DEV" ]; then
+    if hive_discord_post_ok && [ -n "$HIVE_DISCORD_TOKEN" ] && [ -n "$HIVE_DISCORD_DEV" ]; then
       bash "${HIVE_DISCORD_SH:-$HIVE_DIR/hive-discord.sh}" post "$HIVE_DISCORD_DEV" "$1" >/dev/null 2>&1; return
     fi
   fi
@@ -41,7 +41,7 @@ hub_down_fire() {
   # probe at most every 10 min: while only this runner is down the hub answers, and each probe can take up to 5 s
   [ -f "$HIVE_STATE/.hub-down-checked" ] && [ "$(hive_file_age "$HIVE_STATE/.hub-down-checked")" -lt 600 ] && return 0
   touch "$HIVE_STATE/.hub-down-checked"
-  [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$(hub_url | sed 's:/*$::')/healthz" 2>/dev/null)" = 200 ] && return 0
+  hive_hub_healthy "$(hub_url)" && return 0
   bash "$HIVE_DIR/hive-msg.sh" send FIRE "hub unreachable from $HIVE_ACCOUNT's machine for $((age / 60)) min: no triagemaster decisions until it is back (the last holder, $holder, stays; workers keep their tickets). If the hub is really down, set HIVE_TM_LOCAL_RULE=1 on the machines to elect locally." >/dev/null 2>&1 &&
     touch "$HIVE_STATE/.hub-down-fired"
 }

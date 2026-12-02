@@ -1,4 +1,5 @@
 #!/bin/bash
+export HIVE_DISCORD_ALLOW_POST=1   # tests the legacy posting mechanism against a stub curl; opens the issue #273 write gate (production never sets it)
 # Offline test for hive-discord.sh (hive.md rule 20): a stub curl answers by URL from canned JSON, logs every call.
 # No network. macOS, Linux and Git Bash.   bash tools/agents/tests/discord-admin.sh
 . "$(dirname "$0")/lib.sh"
