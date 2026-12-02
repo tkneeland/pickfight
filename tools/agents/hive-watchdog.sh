@@ -52,6 +52,10 @@ own_hive() {  # <owner/repo> -> prints its checkout dir
 tick() {
   local tm=0 repo d n c
   hive_is_triagemaster && tm=1
+  # leftovers outside their screen (hive_orphans_stop) first: they hold the locks the daemons started below need
+  local o; while read -r o; do [ -n "$o" ] && log "stopped a leftover hive process outside its screen: $o"; done <<EOF
+$(hive_orphans_stop)
+EOF
   # the hand-written stopgap merger of claude-hive #121 (hive-automerge-extra.sh): replaced by the per-repo ones below
   up "hive-automerge-extra-$HIVE_ACCOUNT" && stop "hive-automerge-extra-$HIVE_ACCOUNT" "the legacy stopgap automerger"
   local stacked=" " recorded=$HIVE_STATE/watchdog-automergers chans=$HIVE_STATE/watchdog-channels chan_slug chan_dir
