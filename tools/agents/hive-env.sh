@@ -742,6 +742,10 @@ hive_hub_healthy() {
 # merging on a machine that was no longer triagemaster, and a restart onto new code left the old daemon holding its lock). So the
 # window's process tree is collected, TERMed first (their traps release locks), the screen is quit, and whatever is still alive after
 # HIVE_SCREEN_STOP_SECS (5) is KILLed. Returns 1 when no such screen runs.
+# _hive_own_groups "<pids>" "<pgids>": only the groups whose leader is one of the pids. A process can sit in a group led by something
+# outside the tree being stopped (started from a shell, it keeps that shell's group); signalling that group would hit the shell
+# and everything else in it (2026-12-01: the live check of hive_orphans_stop killed the shell that planted its probe).
+_hive_own_groups() { local g o=""; for g in $2; do case " $1 " in *" $g "*) o="$o $g";; esac; done; echo $o; }
 hive_screen_stop() {
   local sps sp pg pgs="" kl="" p i n alive mine
   sps=$(screen -ls 2>/dev/null | sed -n "s/^[[:space:]]*\([0-9][0-9]*\)\.$1[[:space:]].*/\1/p")
@@ -761,6 +765,7 @@ hive_screen_stop() {
       case " $pgs " in *" $pg "*) ;; *) [ -n "$pg" ] && [ "$pg" != "$mine" ] && [ "$pg" != "$sp" ] && pgs="$pgs $pg";; esac
     done
   done
+  pgs=$(_hive_own_groups "$kl" "$pgs")
   [ -n "$kl" ] && kill -TERM $kl 2>/dev/null
   for pg in $pgs; do kill -TERM -- "-$pg" 2>/dev/null; done
   for sp in $sps; do screen -S "$sp.$1" -X quit >/dev/null 2>&1; done
@@ -811,6 +816,7 @@ EOF
       case " $pgs " in *" $pg "*) ;; *) [ -n "$pg" ] && [ "$pg" != "$mine" ] && [ "$pg" != 0 ] && [ "$pg" != 1 ] && pgs="$pgs $pg";; esac
     done
   done
+  pgs=$(_hive_own_groups "$kl" "$pgs")
   kill -TERM $kl 2>/dev/null
   for pg in $pgs; do kill -TERM -- "-$pg" 2>/dev/null; done
   i=0
