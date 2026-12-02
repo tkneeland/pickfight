@@ -1,5 +1,5 @@
 # Installed by claude-hive's install.sh. Do not edit hive files in this repo: change claude-hive and re-install.
-# claude-hive 1654d0f
+# claude-hive 4219206
 1b59f6be6569515646edc5ffaf19abc82b819bf4811e7526d6ac37ca2157f3fc docs/agents/discord.md
 636e87576c5e67ab783ed710b6dec6a8f82255e336d28e204a752d70b74a5320 docs/agents/hive-debrief.md
 50d3310f7d4275284be20292b9790ab1603c968232ae5ab03c4caff8a93db141 docs/agents/hive.md
@@ -57,7 +57,7 @@ c445270f180173e0e384edbfe490bded4dba4b5e3eefd6cb1fc577c990143b91 tools/agents/hi
 51d7e7ecaed08fd99c8f6b61f7e1b238879c609658994eeeb18b8dcfc1be246b tools/agents/hive-triage-watch.sh
 878669e8fb92954dba725abaa856f619979491889c2a6a9b75fd27fc2b5823ca tools/agents/hive-usage.sh
 58ae13c6b56d3e1d7c7cba85ce8ffb77eff0aaf0a8dcb2ccb452be3978061658 tools/agents/hive-voice-gh.sh
-dd32f1abaf2e05fbbd69900f15dd62bd61729b3a3de307b2c749f9567568ea18 tools/agents/hive-voice.mjs
+f0e5566f0d49016c1da6d577e8930cc142e4e00be42118c3957129dfcaf699f6 tools/agents/hive-voice.mjs
 68c104a9982dc2c332f0149d438dad91215d391a4389ce7f5c6dd97f087068da tools/agents/hive-wake-pending.sh
 663b84f0cfdf132f58ef09bb849a1aaa429f1577eb95c9e2ae56fe73628f695c tools/agents/hive-wake.sh
 54a005f9bc089c391b911feb88df38c6ed5ac211828b6536ee9609e31563e1f2 tools/agents/hive-watch-guard.sh
