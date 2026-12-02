@@ -781,6 +781,48 @@ hive_screen_stop() {
   done
   return 0
 }
+# hive_orphans_stop: stops the hive daemons left running outside any screen (2026-12-01). A screen that died, or one quit with the old
+# bare `screen -X quit` (before hive_screen_stop), left its window's command reparented to pid 1 (macOS: the `login -pflq` screen ran
+# it under): two automergers per repo, a supervisor holding its pid lock so every restart the watchdog made (also onto new hive code)
+# exited at once, every minute, and the beacon stopped. A leftover is a process of this user whose parent is pid 1 (or one of
+# HIVE_ORPHAN_PPIDS, tests), whose command names a hive daemon (HIVE_ORPHAN_PAT), and which is not itself a screen: the watchdog starts
+# every daemon in a screen, so nothing owns that one. Its tree and process groups are TERMed, KILLed after HIVE_SCREEN_STOP_SECS.
+# Prints one line per leftover (pid and command). A no-op without screen: there hive-join.sh nohups the supervisors on purpose.
+HIVE_ORPHAN_PAT_DEFAULT='hive-supervise\.sh|hive-automerge-stack\.sh|hive-automerge\.sh|hive-msg\.sh|hive-voice\.mjs|hive-beacon\.sh|hive-at-headless\.sh'
+hive_orphans_stop() {
+  command -v screen >/dev/null 2>&1 || return 0
+  local pat=${HIVE_ORPHAN_PAT:-$HIVE_ORPHAN_PAT_DEFAULT} parents=" ${HIVE_ORPHAN_PPIDS:-1} " me roots="" kl="" pgs="" mine u pid ppid cmd p pg r n i alive
+  me=$(id -u); mine=$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')
+  while read -r u pid ppid cmd; do
+    [ "$u" = "$me" ] || continue
+    case $parents in *" $ppid "*) ;; *) continue;; esac
+    case $cmd in SCREEN*|screen*|*/screen\ *) continue;; esac
+    printf '%s\n' "$cmd" | grep -Eq "$pat" || continue
+    roots="$roots $pid"; echo "$pid ${cmd:0:160}"
+  done <<EOF
+$(ps -axo uid=,pid=,ppid=,command= 2>/dev/null)
+EOF
+  [ -n "$roots" ] || return 0
+  n=${HIVE_SCREEN_STOP_SECS:-5}; case $n in ''|*[!0-9]*) n=5;; esac; [ "$n" -ge 1 ] || n=1
+  for r in $roots; do
+    hive_tree_pids "$r"
+    for p in $_kt_list; do
+      kl="$kl $p"; pg=$(ps -o pgid= -p "$p" 2>/dev/null | tr -d ' ')
+      case " $pgs " in *" $pg "*) ;; *) [ -n "$pg" ] && [ "$pg" != "$mine" ] && [ "$pg" != 0 ] && [ "$pg" != 1 ] && pgs="$pgs $pg";; esac
+    done
+  done
+  kill -TERM $kl 2>/dev/null
+  for pg in $pgs; do kill -TERM -- "-$pg" 2>/dev/null; done
+  i=0
+  while [ "$i" -lt $(( n * 4 )) ]; do
+    alive=""; for p in $kl; do kill -0 "$p" 2>/dev/null && alive="$alive $p"; done
+    for pg in $pgs; do kill -0 -- "-$pg" 2>/dev/null && alive="$alive -$pg"; done
+    [ -n "$alive" ] || break
+    sleep 0.25; i=$((i + 1))
+  done
+  if [ -n "$alive" ]; then for p in $alive; do kill -KILL -- "$p" 2>/dev/null; done; fi
+  return 0
+}
 hive_kill_tree() { hive_tree_pids "${1:-}"; [ -n "$_kt_list" ] && kill -"${2:-TERM}" $_kt_list 2>/dev/null; return 0; }
 # _kt_collect is depth-capped (#176): bash 3.2 has no FUNCNEST, and a process chain 100+ deep overflowed the 8 MB stack. _kt_n
 # counts the pids collected; past _KT_MAX the walk stops (a runaway chain is cut, the first _KT_MAX pids are still killed).
