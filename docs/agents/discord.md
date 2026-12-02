@@ -1,5 +1,9 @@
 # Discord setup
 
+> **Posting is off (issue #273, 2026-12-01).** Hive messaging is hub-only. The hive reads Discord (the `#change-requests` intake) but
+> never posts, replies or reacts: `dcurl` in `hive-discord-env.sh` refuses every write unless `HIVE_DISCORD_ALLOW_POST=1`, which
+> nothing in the hive sets. The posting sections below describe the retired design. `tests/discord-post-guard.sh` enforces this.
+
 How to set up, join and check the project's Discord server for the hive (`DISCORD=1`; rules 18-21 in [hive.md](hive.md)).
 This note holds no secrets. The server and channel ids are public in `hive.conf` (`DISCORD_GUILD`,
 `DISCORD_BUGS_CHANNEL`, `DISCORD_DEV_CHANNEL`); read them there.

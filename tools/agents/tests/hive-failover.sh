@@ -1,4 +1,5 @@
 #!/bin/bash
+export HIVE_DISCORD_ALLOW_POST=1   # tests the legacy posting mechanism against a stub curl; opens the issue #273 write gate (production never sets it)
 # Offline test for hive-failover.sh (hive.md rule 21): ONE shared stub Discord (a message list in $T/msgs.json,
 # POST appends, DELETE removes) and one scratch HIVE_STATE_DIR per simulated account, fixture ranks in $T/acc.
 # No network. macOS, Linux and Git Bash.   bash tools/agents/tests/hive-failover.sh

@@ -90,6 +90,8 @@ finish_claim() {
 }
 case "${1:-}" in
   check)
+    # retired with hive Discord posting (#273, #283): the takeover is refused, so a check would only wake sessions for nothing
+    hive_discord_post_ok || exit 1
     if [ -z "$HIVE_DISCORD_TOKEN" ]; then   # not set up: ask the owner once per 6h, never fail silently
       s=$(hive_mtime "$HIVE_STATE/.hive-noconf-asked" || true); s=${s:-0}
       if [ $(( $(date +%s) - s )) -ge 21600 ]; then
@@ -110,6 +112,7 @@ case "${1:-}" in
   takeover)
     id=${2:-}; case $id in ""|*[!0-9]*) echo "usage: hive-failover.sh takeover <message id>" >&2; exit 2;; esac
     hive_discord_need_token hive-failover
+    hive_discord_post_ok || { echo "hive-failover: Discord posting is off (issue #273); takeover notices are not posted. Succession runs on the hub/beacon rule (hive-succession.sh)" >&2; exit 2; }
     msgs=$(fetch) || exit 2
     line=$(unanswered "$msgs" | awk -v i="$id" '$1==i') || true
     [ -n "$line" ] || { echo "message $id is already answered (or not in #hive)"; exit 3; }

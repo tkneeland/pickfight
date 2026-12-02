@@ -1,4 +1,5 @@
 #!/bin/bash
+export HIVE_DISCORD_ALLOW_POST=1   # tests the legacy posting mechanism against a stub curl; opens the issue #273 write gate (production never sets it)
 # Offline test for the idle-dev alert: hive_claude_at, the claude_at field in the USAGE beacon, hive_peer_claude_at and
 # hive_dev_idle_check (the DEV_IDLE wake of hive-triage-watch.sh). Scratch HIVE_STATE_DIR with a stubbed msg-inbox.log, stub gh
 # and curl first on PATH. No network. macOS, Linux and Git Bash.   bash tools/agents/tests/dev-idle.sh

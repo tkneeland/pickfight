@@ -12,8 +12,28 @@ HIVE_DISCORD_TOKEN=$(hive_discord_conf HIVE_DISCORD_TOKEN)
 HIVE_DISCORD_GUILD=$(hive_discord_conf HIVE_DISCORD_GUILD); HIVE_DISCORD_GUILD=${HIVE_DISCORD_GUILD:-${DISCORD_GUILD:-}}
 HIVE_DISCORD_BUGS=$(hive_discord_conf HIVE_DISCORD_BUGS_CHANNEL); HIVE_DISCORD_BUGS=${HIVE_DISCORD_BUGS:-${DISCORD_BUGS_CHANNEL:-}}
 HIVE_DISCORD_DEV=$(hive_discord_conf HIVE_DISCORD_DEV_CHANNEL); HIVE_DISCORD_DEV=${HIVE_DISCORD_DEV:-${DISCORD_DEV_CHANNEL:-}}
+# POSTING IS OFF (issue #273): hive messaging is hub-only (hub chat, ntfy fallback, the outbox); no hive script writes to
+# Discord. Reading stays (the #change-requests intake). dcurl below is the ONLY place a Discord request is made, and it refuses
+# every write (-X POST/PUT/PATCH/DELETE or a body) unless HIVE_DISCORD_ALLOW_POST=1. Nothing sets that: only the offline tests
+# do, to exercise the legacy mechanism against a curl stub. tests/discord-post-guard.sh fails if a script calls curl on Discord
+# anywhere else, or if dcurl stops refusing.
+hive_discord_post_ok() { [ "${HIVE_DISCORD_ALLOW_POST:-0}" = 1 ]; }
 # dcurl <path> [curl args]: the token goes in on stdin (`curl -K -`), never in argv where `ps` shows it.
-dcurl() { local path=$1 t=${HIVE_DISCORD_TIMEOUT:-15} a; shift
+dcurl() { local path=$1 t=${HIVE_DISCORD_TIMEOUT:-15} a w=0 px=""; shift
+  # a write is a body or a write method; -X GET / HEAD is a read (#282: `hive-discord.sh api GET` was refused)
+  for a in "$@"; do
+    case $px in -X|--request) case $a in GET|get|HEAD|head) ;; *) w=1;; esac;; esac
+    case $a in
+      -X|--request) ;;
+      -X*) case ${a#-X} in GET|get|HEAD|head) ;; *) w=1;; esac;;
+      --request=*) case ${a#--request=} in GET|get|HEAD|head) ;; *) w=1;; esac;;
+      -d*|--data*|--json*|-F*|--form*|-T*|--upload-file*) w=1;;
+    esac
+    px=$a
+  done
+  if [ "$w" = 1 ] && ! hive_discord_post_ok; then
+    echo "hive-discord: refused to write to Discord (hive messaging is hub-only, issue #273)" >&2
+    echo '{"code": 0, "message": "hive Discord posting is disabled (issue #273)"}'; return 1; fi
   for a in "$@"; do [ "$a" = -X ] && t=${HIVE_DISCORD_WRITE_TIMEOUT:-45}; done   # reads and polls 15 s; a write gets longer so a slow post is not retried into a duplicate
   printf 'header = "Authorization: Bot %s"\nurl = "%s%s"\n' "$HIVE_DISCORD_TOKEN" "$HIVE_DISCORD_API" "$path" | curl -s -m "$t" -K - "$@"; }
 # hive_discord_on: 0 when Discord may be used at all (DISCORD=1, not private, a token)

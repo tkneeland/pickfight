@@ -730,6 +730,13 @@ hive_tree_pids() {   # sets _kt_list to the pid and all its descendants; fork-fr
   if [ -e /proc/self/ppid ]; then for c in /proc/[0-9]*; do p=; read -r p 2>/dev/null < "$c/ppid"; snap="$snap${c#/proc/}:${p//[$'\r ']/} "; done; fi
   _kt_collect "$1" "$snap"; return 0
 }
+# hive_hub_healthy <hub url>: 0 when the hub's /healthz answers 200 within 5 s (hive-succession.sh: hub down vs this runner down). Kept
+# here so the Discord-touching scripts stay free of bare curl (tests/discord-post-guard.sh).
+hive_hub_healthy() {
+  local u=${1:-}; [ -n "$u" ] || return 1
+  while [ "${u%/}" != "$u" ]; do u=${u%/}; done
+  [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "$u/healthz" 2>/dev/null)" = 200 ]
+}
 # hive_screen_stop <name>: stop a screen session AND what runs in it. On macOS screen starts a window's command under `login`, and
 # `screen -X quit` leaves that command running (2026-12-01: six automergers the watchdog had "stopped" when the TM role moved kept
 # merging on a machine that was no longer triagemaster, and a restart onto new code left the old daemon holding its lock). So the

@@ -198,7 +198,9 @@ while true; do
     fi
     [ "${DISCORD:-0}" = 1 ] && [ "$PRIVATE" != 1 ] && [ "$SINGLE_ACCOUNT" != 1 ] || continue
     # dev-channel failover (rule 21): every minute, on every machine that is not the triagemaster
-    if [ $((tick % 6)) = 3 ] && ! hive_is_triagemaster; then
+    # retired with hive Discord posting (#273, #283): the takeover posts in the dev channel, which is refused, so a check here would
+    # wake every non-TM session every minute forever. Only with HIVE_DISCORD_ALLOW_POST=1 (posting deliberately back on).
+    if [ $((tick % 6)) = 3 ] && [ "${HIVE_DISCORD_ALLOW_POST:-0}" = 1 ] && ! hive_is_triagemaster; then
       hv=$(bash "$HIVE_DIR/hive-failover.sh" check 2>/dev/null) && { echo "$hv"; exit 0; }
     fi
     # Discord channels (rule 18): once a minute, triagemaster only, once the bot token is set up. Ticket-maker off (rule 11):
