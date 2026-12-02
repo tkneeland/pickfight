@@ -51,7 +51,8 @@ case $KIND in triage|automerge|beacon|voice)
   trap 'hive_pidunlock "$SLOCK"' EXIT;;
 esac
 case $KIND in
-  state) echo "$HIVE_STATE"; exit 0;;
+  # cygpath -m (Git Bash) gives C:/Users/x/...; the bash form /c/Users/x/... is a different folder to Windows tools (#289). No cygpath: as is.
+  state) { cygpath -m "$HIVE_STATE" 2>/dev/null || echo "$HIVE_STATE"; }; exit 0;;
   triage)
     while true; do
       status watching

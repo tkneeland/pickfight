@@ -33,6 +33,8 @@ perl -e 'setpgrp(0,0); if (fork == 0) { if (fork == 0) { exec {"sleep"} "'"$M"'-
 bystander=$!; waitfor "$M-grouped"; waitfor "$M-bystander"
 
 reaper=$(ps -o ppid= -p "$(pidof_m "$M-root")" | tr -d ' ')
+# the grouped leftover is reparented only once its perl parent exits: wait for that, so the scan sees it as a leftover (CI flake)
+for i in $(seq 1 40); do [ "$(ps -o ppid= -p "$(pidof_m "$M-grouped")" | tr -d ' ')" = "$reaper" ] && break; sleep 0.1; done
 out=$(HIVE_ORPHAN_PPIDS="$reaper" HIVE_SCREEN_STOP_SECS=1 hive_orphans_stop)
 sleep 0.5
 check "the leftover is stopped" "$(alive "$M-root")" gone

@@ -69,7 +69,9 @@ if (!handle) { console.error("hive-voice: no handle (set HIVE_HANDLE, or log in 
 
 let state = process.env.HIVE_STATE || process.env.HIVE_STATE_DIR || "";
 if (!state) {
-  state = sh("bash", ["-c", '. "$1/hive-env.sh" >/dev/null 2>&1 && printf %s "$HIVE_STATE"', "hive-voice", HERE],
+  // cygpath -m (Git Bash, MSYS, Cygwin) turns /c/Users/x/... into C:/Users/x/...: node on Windows would read the bash form as the
+  // folder C:\c\Users\x\... and create it (#289: voice.log, hub-link, peer-ticks.txt landed there). Where cygpath is absent it is a no-op.
+  state = sh("bash", ["-c", '. "$1/hive-env.sh" >/dev/null 2>&1 && { cygpath -m "$HIVE_STATE" 2>/dev/null || printf %s "$HIVE_STATE"; }', "hive-voice", HERE],
     { ...process.env, HIVE_ACCOUNT: handle });
 }
 if (!state) { console.error("hive-voice: cannot resolve HIVE_STATE (set HIVE_STATE, or check hive.conf and accounts/<handle>.conf)"); process.exit(1); }
