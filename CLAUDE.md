@@ -8,7 +8,11 @@ Issues live as GitHub Issues in `tkneeland/pickfight`. See `docs/agents/issue-tr
 
 Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
 
-### Team memory (the hive)
+### The hive
+
+This project is worked by the SQL Monkey Studios hive (Claude Hive); its rules come from the Claude Hive plugin, not from files in this repo.
+
+### Team memory
 
 Every session on every account reads `docs/agents/team-memory.md` first: the hive's shared rules and the devs' preferences. Add to it by PR when your dev gives team-wide feedback.
 
@@ -17,7 +21,6 @@ Every session on every account reads `docs/agents/team-memory.md` first: the hiv
 Two devs work in parallel, each with their own agent. Before claiming an issue,
 starting work, or editing a file another open issue lists under **Touches**,
 read and follow `docs/agents/collaboration.md`.
-AT mode, triagemaster and per-account settings: `docs/agents/hive.md`; other accounts read `docs/agents/hive-debrief.md` once.
 
 ### Domain docs
 

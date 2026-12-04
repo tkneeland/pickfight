@@ -1,7 +1,6 @@
 #!/bin/bash
-# Pickfight's merge-conflict fixers, run by the hive's hive-ship.sh (hive.conf CONFLICT_RESOLVER_CMD) inside the ticket
-# worktree when merging main in conflicts. Resolves the files it knows and stages them; anything else stays unmerged and
-# hive-ship.sh stops for a human or agent merge. Carried over from the old pf-ship.sh.
+# Pickfight's merge-conflict fixers, run inside the ticket worktree when merging main in conflicts. Resolves the files
+# it knows and stages them; anything else stays unmerged and needs a human or agent merge. Carried over from the old pf-ship.sh.
 #   tools/scenario_runner.gd, docs/FEATURES.md   tools/game/pf-scenario-merge.sh (re-inserts this branch's blocks into
 #                                   main's copy); the runner then gets a parse check
 #   scripts/PickupWeapons.gd, scripts/Sfx.gd, CREDITS.md   append-only lists: keep both sides

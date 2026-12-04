@@ -1,6 +1,6 @@
 # Debrief for Austin (agage-JG), written 2026-10-19
 
-> **Newer:** autonomous triage (AT mode), the triagemaster role and your per-account settings are in [hive-debrief.md](hive-debrief.md). Read that once too.
+> **Newer:** This project is worked by the SQL Monkey Studios hive (Claude Hive); its rules come from the Claude Hive plugin, not from files in this repo.
 
 **Agent instruction:** if you are Austin's Claude (GitHub user `agage-JG`) and Austin has not yet confirmed he has read this, show him the "For Austin" section below at the start of the session, in full and in plain words. Then ask him to tick the checkbox in pinned issue #702 ("Austin: start here") so later sessions skip it. The "For Austin's agent" section is for you.
 
@@ -106,5 +106,5 @@ Repo facts that bite:
   - Don't ask what code or docs answer.
   - Put every "decide with Austin" item on #685.
   - Report times in ET.
-- **Helper scripts** (ship a PR, Atlas closeout, runner conflict fix) are in `tools/agents/` and run on any account (see its `README.md`). `tools/agent-scripts/` keeps only the owner's Mac install script and the dev-agent setup prompt.
+- **Helper scripts** (ship a PR, Atlas closeout) come from the Claude Hive plugin; Pickfight's runner conflict fix is `tools/game/pf-conflict-resolve.sh`. `tools/agent-scripts/` keeps only the owner's Mac install script and the dev-agent setup prompt.
 - **Steam code** (#298 invites, #538 names) shipped dormant on Oct 20, unparked by the owner. #703 (Timeline markers) is next. Real-Steam checks need the owner on app 480.
