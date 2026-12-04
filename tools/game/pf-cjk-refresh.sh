@@ -2,14 +2,14 @@
 # Re-runs tools/subset_cjk_font.py when this branch changed translations/strings.csv against origin/main, and commits
 # the refreshed art/fonts subsets. Without it, a new string with a CJK character missing from the bundled subset
 # turns main red on cjk_subsets_cover_every_translated_character_849 (10-22, PR #888).
-#   pf-cjk-refresh.sh [worktree]   default: current directory; hive-ship.sh runs it before pushing (hive.conf PRE_PUSH_CMD)
-# Keeps fontTools in a venv outside the repo ($PF_VENV, default $HIVE_STATE/pf-venv, else
+#   pf-cjk-refresh.sh [worktree]   default: current directory; run it before pushing a branch that changed strings
+# Keeps fontTools in a venv outside the repo ($PF_VENV, default
 # ${XDG_STATE_HOME:-~/.local/state}/pickfight/pf-venv). Works with a POSIX (bin/) or Windows (Scripts/) venv and
 # python3, python or py -3. Exits 1 if the venv, the fontTools install or the subset run fails.
 set -euo pipefail
 cd "${1:-.}"
 git diff --quiet origin/main...HEAD -- translations/strings.csv && exit 0
-V=${PF_VENV:-${HIVE_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/pickfight}/pf-venv}
+V=${PF_VENV:-${XDG_STATE_HOME:-$HOME/.local/state}/pickfight/pf-venv}
 venv_python() {
   local p
   for p in "$V/bin/python3" "$V/bin/python" "$V/Scripts/python.exe" "$V/Scripts/python"; do

@@ -19,11 +19,11 @@ Every pickfight agent, on every account (tkneeland, agage-JG, schans2, tommyknee
 - **Self-direct.** Always be doing the next useful thing. Nobody should have to ask "anything else you should be doing?" (Owner, 09-23.)
 - **Finish known gaps.** A fix with known remaining gaps is not done: finish them, don't list them as caveats or follow-ups. Player-visible polish gaps count as bugs. (Owner, 10-23.)
 - **Online parity:** Online joiners see exactly what the host sees. Every visual or audio change works on the client in the same PR (CLAUDE.md).
-- **Script repeatable work.** Deterministic, repeated steps become zero-token scripts in `tools/agents/`. Use the existing ones (`hive-ship.sh`, `hive-automerge.sh`, `hive-dupe-check.sh`, ...) before hand-rolling their jobs. (Owner, 10-20 and 10-22.)
-- **Hive changes start in claude-hive.** Never hand-edit `tools/agents/`: change claude-hive and install it with `install.sh`. `tools/agents/hive-drift.sh` checks a game against its `tools/agents/MANIFEST` (CI runs it on every PR).
+- **Script repeatable work.** Deterministic, repeated steps become zero-token scripts. Use the hive's existing tooling before hand-rolling its jobs. (Owner, 10-20 and 10-22.)
+- **Hive changes start in claude-hive.** The hive's tooling and rules live in the Claude Hive plugin (repo tkneeland/claude-hive), never in this repo.
 - **Supervise your daemons.** A dead listener, watcher or automerger gets restarted by the machine itself, never discovered by a dev asking. (Owner, 11-04.)
 - **Every Discord report becomes a ticket**, bugs and feature requests alike (rule 18). Each message is handled on its own. Network and latency problems rank first unless a dev says otherwise. (Owner, 11-10.)
-- **Ticket-maker switch:** check `hive-ticketmaker.sh` before any proactive ticket-making. While it's off, tickets only come from devs, Discord, review bugs and CI. (Owner, 10-29.)
+- **Ticket-maker switch:** check the hive's ticket-maker switch before any proactive ticket-making. While it's off, tickets only come from devs, Discord, review bugs and CI. (Owner, 10-29.)
 - **Reviewers run both review skills** (`mattpocock-skills:code-review` and `/code-review high`) on every PR, whatever the size or budget. Never add `review-passed` without them (rule 12). `main` refuses a merge without that label.
 - **A review-blocked PR stalled for more than 2h** on another account's reviewer gets re-checked by ours (rule 12).
 - **Check for a `[CLAIM]`** before taking over anyone's ticket. Once a dev has been active that day, don't take their tickets. (Owner, 10-22.)
@@ -33,12 +33,12 @@ Every pickfight agent, on every account (tkneeland, agage-JG, schans2, tommyknee
 - **Times in ET**, never UTC.
 - **Terse.** Lead with the result. Keep diffs and noisy tool output out of the chat. (Tommy, 09-27.)
 - **Status** means every ticket's substance and state (running, PR open, blocked on what), grouped, never just "#N title". (Tommy, 10-22.)
-- **PR bodies** end with a Resource Usage section: 5h rate, weekly projection, and both reset times in ET (`hive-ship.sh` fills it).
+- **PR bodies** end with a Resource Usage section: 5h rate, weekly projection, and both reset times in ET.
 
-- **`hive.conf` TEST_CMD and INSTALL_CMD are empty on purpose** (claude-hive#104): the old `pf-ship.sh` ran no test suite (only a boot check after a conflict auto-resolve) and CI (`scenarios.yml`) is the gate. The full scenario suite is ~1,300 scenarios, 20+ minutes serial (CI runs 4 shards), too slow to run in every ship. `BOOT_CHECK_CMD` mirrors CI's import + boot check. The local app rebuild is per machine: `INSTALL_CMD` lives in `accounts/tkneeland.conf` (the old `INSTALL_SCRIPT`).
+- **No local test suite before a ship, on purpose** (claude-hive#104): CI (`scenarios.yml`) is the gate. The full scenario suite is ~1,300 scenarios, 20+ minutes serial (CI runs 4 shards), too slow to run in every ship. A fresh-clone boot check (see `CLAUDE.md`) mirrors CI's import + boot check. The local app rebuild is per machine (the owner's Mac only).
 
 ## Per dev
 - **Tommy (tkneeland, owner):** commit, push, merge your own green and reviewed PRs without asking. He never wants a manual permission prompt.
-- **Daily digest paused (Tommy, 11-13):** while development is slow, skip the 9 AM digest. On `DIGEST_DUE`, mark it sent (`hive-triage-watch.sh --digest-sent`) without posting. The devs bring updates to #hive as LLC and Steamworks steps finish. Fires still post right away. Resume only when Tommy asks.
+- **Daily digest paused (Tommy, 11-13):** while development is slow, skip the 9 AM digest. When it falls due, mark it sent without posting. The devs bring updates to #hive as LLC and Steamworks steps finish. Fires still post right away. Resume only when Tommy asks.
 - **Austin (agage-JG):** (his agent adds his preferences here)
-- **Sam (schans2):** whenever the hive addresses him directly in #hive, it pings him (`<@user id>` in the text). Pings only reach ids listed in a `HIVE_DISCORD_ID_<account>=<id>` line in each machine's `$HIVE_STATE/discord.conf` (e.g. `HIVE_DISCORD_ID_schans2=<id>`, never committed; Sam's id is the author of #hive message 1570175946374520833: `hive-discord.sh api GET /channels/<#hive id>/messages/1570175946374520833`). Unlisted ids, @everyone and roles never ping. (Sam, 11-11.)
+- **Sam (schans2):** whenever the hive addresses him directly in #hive, it pings him (`<@user id>` in the text). Pings only reach ids the hive has listed per machine (never committed; Sam's id is the author of #hive message 1570175946374520833). Unlisted ids, @everyone and roles never ping. (Sam, 11-11.)
