@@ -764,6 +764,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"ctf_clock_gives_leader_the_win",
 	"ctf_clock_pill_last_30s",
 	"ctf_level_at_time_goes_to_sudden_death",
+	"repro_ctf_overtime_draw",
 	"ctf_a_ko_drops_the_flag_and_respawns_the_player",
 	"ctf_stages_load_bases_and_weights",
 	"ctf_flag_runner_award",
@@ -3368,6 +3369,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_ctf_clock_pill_last_30s()
 		"ctf_level_at_time_goes_to_sudden_death":
 			return await _scenario_ctf_level_at_time_goes_to_sudden_death()
+		"repro_ctf_overtime_draw":
+			return await _scenario_repro_ctf_overtime_draw()
 		"ctf_a_hit_makes_the_carrier_drop_the_flag":
 			return await _scenario_ctf_a_hit_makes_the_carrier_drop_the_flag()
 		"ctf_a_dropped_flag_returns_after_ten_seconds":
@@ -38651,6 +38654,114 @@ func _scenario_ctf_clock_gives_leader_the_win() -> Array[String]:
 	await _teardown(rig["stage"])
 	return failures
 
+## REPRO (throwaway): a level CTF clock -> overtime on a roofed hall -> backstop draw -> next round.
+func _repro_player_line(tag: String, i: int, p: RigidBody2D) -> void:
+	print("REPRO %s P%d alive=%s locked=%s freeze=%s visible=%s layer=%d one_hit=%s pos=%s angle=%.3f" % [
+		tag, i, p.alive, p.round_locked, p.freeze, p.visible, p.collision_layer, p.has_meta("one_hit_ko"),
+		p.global_position, p.weapon_angle])
+func _repro_input_check(tag: String, players: Array[RigidBody2D]) -> Array[bool]:
+	var before_angle: Array[float] = []
+	var before_pos: Array[Vector2] = []
+	for p: RigidBody2D in players:
+		before_angle.append(p.weapon_angle)
+		before_pos.append(p.global_position)
+		p.set_input_vector(Vector2(0.7, -0.7))
+	await _await_ticks(45)
+	var moved: Array[bool] = []
+	for i in players.size():
+		var p: RigidBody2D = players[i]
+		var d_angle: float = absf(angle_difference(before_angle[i], p.weapon_angle))
+		var d_pos: float = before_pos[i].distance_to(p.global_position)
+		moved.append(d_angle > 0.05 or d_pos > 2.0)
+		print("REPRO %s input P%d d_angle=%.3f d_pos=%.1f responded=%s" % [tag, i, d_angle, d_pos, moved[i]])
+		p.set_input_vector(Vector2.ZERO)
+	return moved
+func _scenario_repro_ctf_overtime_draw() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = _ctf_rig(4, "res://scenes/stages/Bastion.tscn")
+	var rm: Node = rig["rm"]
+	rm.round_end_pause_sec = 1.0
+	var players: Array[RigidBody2D] = rig["players"]
+	var mode: Node = await _ctf_start(rig, failures)
+	if mode == null:
+		return failures
+	var round1: int = rm._round_number
+	print("REPRO round1=%d stage=%s view=%s" % [round1, rm._current_stage.name, rm._current_stage.get_view_rect()])
+	await _repro_input_check("control-round1", players)
+	_ctf_quiet(rig)
+	await _await_ticks(3)
+	mode.time_left = 0.05
+	await _await_ticks(5)
+	var tb: Node = rm.tiebreaker()
+	print("REPRO overtime=%s tiebreaker=%s ctf_scores=%s" % [mode.overtime, tb != null, mode.scores])
+	if tb == null:
+		failures.append("no tiebreaker")
+		await _teardown(rig["stage"])
+		return failures
+	var seen: Dictionary = {}
+	var shattered: Array[String] = []
+	var ko_done: bool = false
+	var total_hits: int = 0
+	var ticks: int = 0
+	while ticks < 4200:
+		await physics_frame
+		ticks += 1
+		if not ko_done and ticks == 60:
+			players[0].strike_landed.emit(players[1], 5.0, Vector2.ZERO, false)
+			ko_done = true
+			print("REPRO KO'd P1 in overtime at tick 60")
+		if is_instance_valid(tb):
+			for child: Node in tb.get_children():
+				if not child.has_method("state_name"):
+					continue
+				var id: int = child.get_instance_id()
+				var st: String = child.state_name()
+				var prev: String = seen.get(id, "")
+				if st != prev:
+					if st == "warning":
+						print("REPRO rock %d warn at %s landing=%s (elapsed %.1f)" % [id, child.rock_position(), child.landing_point(), tb.elapsed])
+					if st == "shattered":
+						shattered.append(str(child.rock_position()))
+						total_hits += child.hit_count()
+						print("REPRO rock %d shattered at %s hits=%d" % [id, child.rock_position(), child.hit_count()])
+					seen[id] = st
+		if ticks % 600 == 0:
+			print("REPRO t=%d phase=%s tb_valid=%s elapsed=%.1f drawn=%s alive=%s" % [ticks, rm.lobby_phase(),
+				is_instance_valid(tb), tb.elapsed if is_instance_valid(tb) else -1.0,
+				tb.drawn if is_instance_valid(tb) else false, [players[0].alive, players[1].alive, players[2].alive, players[3].alive]])
+		if rm.lobby_phase() == "round_end":
+			break
+	print("REPRO round ended at tick %d phase=%s team_scores=%d-%d rocks_seen=%d shattered=%d player_hits=%d" % [
+		ticks, rm.lobby_phase(), rm.team_score(0), rm.team_score(1), seen.size(), shattered.size(), total_hits])
+	print("REPRO old mode valid=%s" % is_instance_valid(mode))
+	if is_instance_valid(mode):
+		print("REPRO old mode overtime=%s active=%s finished=%s scores=%s" % [mode.overtime, mode._active, mode._finished, mode.scores])
+	for i in players.size():
+		_repro_player_line("at-round-end", i, players[i])
+	print("REPRO modifier_sent=%s" % [rig["roster"].modifier_sent])
+	if not await _await_condition(func() -> bool: return rm._round_number > round1 and rm.lobby_phase() == "playing", 15000):
+		failures.append("next round never started (phase %s, round %d)" % [rm.lobby_phase(), rm._round_number])
+		await _teardown(rig["stage"])
+		return failures
+	await _await_condition(func() -> bool: return not rm.round_countdown_active(), 10000)
+	await _await_ticks(10)
+	var mode2: Node = rm.game_mode_node()
+	print("REPRO round2=%d stage=%s tiebreaker=%s mode2_same=%s" % [rm._round_number, rm._current_stage.name, rm.tiebreaker() != null, mode2 == mode])
+	if mode2 != null:
+		print("REPRO mode2 overtime=%s active=%s finished=%s scores=%s time_left=%.1f watched=%s" % [mode2.overtime, mode2._active, mode2._finished, mode2.scores, mode2.time_left, mode2._watched.keys()])
+	var ctf_nodes: int = 0
+	for child: Node in rm.get_children():
+		if child.get_script() != null and str(child.get_script().resource_path).ends_with("CaptureTheFlag.gd"):
+			ctf_nodes += 1
+	print("REPRO ctf nodes under rm=%d team_scores=%d-%d modifier_sent=%s" % [ctf_nodes, rm.team_score(0), rm.team_score(1), [rig["roster"].modifier_sent]])
+	for i in players.size():
+		_repro_player_line("round2", i, players[i])
+	var moved: Array[bool] = await _repro_input_check("round2", players)
+	for i in moved.size():
+		if not moved[i]:
+			failures.append("P%d does not respond to input in the round after the overtime draw" % i)
+	await _teardown(rig["stage"])
+	return failures
 ## A level score at the clock plays the shared Sudden Death in place, as Stock's tie does (#1013).
 func _scenario_ctf_level_at_time_goes_to_sudden_death() -> Array[String]:
 	var failures: Array[String] = []
