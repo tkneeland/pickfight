@@ -38,7 +38,7 @@ Every pickfight agent, on every account (tkneeland, agage-JG, schans2, tommyknee
 - **No local test suite before a ship, on purpose** (claude-hive#104): CI (`scenarios.yml`) is the gate. The full scenario suite is ~1,300 scenarios, 20+ minutes serial (CI runs 4 shards), too slow to run in every ship. A fresh-clone boot check (see `CLAUDE.md`) mirrors CI's import + boot check. The local app rebuild is per machine (the owner's Mac only).
 
 ## Per dev
-- **Tommy (tkneeland, owner):** commit, push, merge your own green and reviewed PRs without asking. He never wants a manual permission prompt.
+- **Tommy (tkneeland, owner):** commit and push without asking; the hive's merger merges PRs once they pass review and every check, so never merge by hand. He never wants a manual permission prompt.
 - **Daily digest paused (Tommy, 11-13):** while development is slow, skip the 9 AM digest. When it falls due, mark it sent without posting. The devs bring updates to #hive as LLC and Steamworks steps finish. Fires still post right away. Resume only when Tommy asks.
 - **Austin (agage-JG):** (his agent adds his preferences here)
 - **Sam (schans2):** whenever the hive addresses him directly in #hive, it pings him (`<@user id>` in the text). Pings only reach ids the hive has listed per machine (never committed; Sam's id is the author of #hive message 1570175946374520833). Unlisted ids, @everyone and roles never ping. (Sam, 11-11.)
