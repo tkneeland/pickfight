@@ -41,6 +41,9 @@ extends StaticBody2D
 		if _shape != null:
 			_shape.one_way_collision = one_way
 
+## Preloaded by path, never by `class_name` (CLAUDE.md).
+const PlatformRimScript := preload("res://scripts/PlatformRim.gd")
+
 var _shape: CollisionShape2D
 var _visual: Polygon2D
 
@@ -64,6 +67,11 @@ func _notification(what: int) -> void:
 func set_platform_color(value: Color) -> void:
 	color = value
 
+## Outlines the platform in `rim` (the Night mood's moonlit rim, #1366), as
+## `Stage._tint_bodies` hands it to every part that has this method.
+func set_platform_rim(rim: Color) -> void:
+	PlatformRimScript.outline(_visual, rim)
+
 ## The collision rectangle's size, read back off the shape.
 func shape_size() -> Vector2:
 	return (_shape.shape as RectangleShape2D).size
@@ -79,6 +87,7 @@ func _rebuild() -> void:
 		Vector2(half.x, half.y),
 		Vector2(-half.x, half.y),
 	])
+	PlatformRimScript.refit(_visual)
 
 func _name_children() -> void:
 	if _shape == null:
