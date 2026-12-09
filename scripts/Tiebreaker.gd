@@ -7,7 +7,8 @@ extends Node
 ## Death!"), faster every `RAIN_RAMP_STEP_SEC`; a rock is a one-hit KO like any
 ## damaging hit, and a hit on a shield or open canopy face is a block (#569).
 ## At `OVERTIME_BACKSTOP_SEC` a round somehow still tied ends as a draw: nobody
-## scores and the announcer says "Draw!".
+## scores and the announcer says "Draw!" -- except a Capture the Flag or Soccer
+## overtime, which has no draw (#1365, `overtime_never_draws`).
 ##
 ## `RoundManager` starts one when a round ends level in any mode (the last
 ## players or teams going down on the same tick, `_start_tiebreaker`), and
@@ -121,7 +122,7 @@ func _physics_process(delta: float) -> void:
 	if _one_hit == null or drawn:
 		return
 	elapsed += delta
-	if elapsed >= OVERTIME_BACKSTOP_SEC:
+	if elapsed >= OVERTIME_BACKSTOP_SEC and _backstop_applies():
 		_end_in_draw()
 	elif elapsed >= RAIN_START_SEC:
 		_tick_rain(delta)
@@ -283,6 +284,15 @@ func _stop_rain() -> void:
 	rocks_dropped = 0
 
 # --- The backstop --------------------------------------------------------------
+
+## Whether the 60 s draw applies. Capture the Flag and Soccer overtimes have none
+## (#1365): their whole match is the round, so a draw would restart it at 0-0.
+## They go on until the objective or a wipe-out decides them, under the rain.
+func _backstop_applies() -> bool:
+	var mode: Variant = round_manager.get("_game_mode_node")
+	if mode != null and is_instance_valid(mode) and (mode as Object).has_method("overtime_never_draws"):
+		return not bool(mode.overtime_never_draws())
+	return true
 
 ## Still tied at the backstop: everyone standing leaves the round without being
 ## eliminated (no KO is counted), so the round ends with nobody to score.
