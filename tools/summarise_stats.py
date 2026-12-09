@@ -12,7 +12,9 @@ weapon; a record without "completed" counts as completed. Completed and
 abandoned matches are counted separately, and abandoned ones still count toward
 damage and hits. An Online match (#1195) may carry "ping": per remote seat
 {"avg", "p95", "max", "n", "felt", "host_leg"} in ms (-1 not measured); their
-means are printed last. A record may also carry "events" (#1271, host-only,
+means are printed last, with how many seats fell in each connection-speed
+bucket ("rtt_bucket", #1376: 0 under 30 ms, 1 30-60, 2 60-100, 3 100-150,
+4 150-250, 5 250 and over, from the seat's average). A record may also carry "events" (#1271, host-only,
 anonymous): "ctf" counters (Capture the Flag), "joins" counters (how Couch
 phones joined) and "relay_ping" (relay phones' {"avg", "p95", "max", "n"}); an
 "Events" section prints their totals. Older records have none. Bad lines are
@@ -155,6 +157,35 @@ def ping_summary(records):
     return seats, {f: combine(f) for f in PING_FIELDS}
 
 
+# Issue #1376: the labels of the "rtt_bucket" values 0..5 (relay/Relay.gd
+# STATS_RTT_BUCKET_COUNT, scripts/StatsSender.gd RTT_BUCKET_EDGES_MSEC).
+RTT_BUCKET_EDGES_MSEC = (30, 60, 100, 150, 250)
+RTT_BUCKET_LABELS = ("<30 ms", "30-60 ms", "60-100 ms", "100-150 ms", "150-250 ms", "250+ ms")
+
+
+def rtt_bucket_counts(entries):
+    """Issue #1376: how many ping `entries` (dicts) sit in each RTT bucket, as a
+    list of len(RTT_BUCKET_LABELS) ints. An entry without a valid "rtt_bucket"
+    (an older host) is bucketed from its "avg" with the same edges; one with
+    neither a bucket nor a measured avg is not counted."""
+    counts = [0] * len(RTT_BUCKET_LABELS)
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        bucket = entry.get("rtt_bucket")
+        if not (isinstance(bucket, int) and not isinstance(bucket, bool) and 0 <= bucket < len(counts)):
+            avg = entry.get("avg")
+            if not isinstance(avg, (int, float)) or isinstance(avg, bool) or not math.isfinite(avg) or avg < 0:
+                continue
+            bucket = sum(1 for edge in RTT_BUCKET_EDGES_MSEC if avg >= edge)
+        counts[bucket] += 1
+    return counts
+
+
+def format_rtt_buckets(counts):
+    return ", ".join("%s %d" % (label, n) for label, n in zip(RTT_BUCKET_LABELS, counts))
+
+
 def print_ping(records):
     seats, means = ping_summary(records)
     if not seats:
@@ -162,6 +193,9 @@ def print_ping(records):
     shown = ["%.0f" % means[f] if means[f] is not None else "-" for f in PING_FIELDS]
     print("\nOnline ping (remote seats): %d seats" % seats)
     print("avg (n-weighted) / p95 (n-weighted mean) / max (largest) / felt / host leg (ms): %s" % " / ".join(shown))
+    counts = rtt_bucket_counts([e for rec in records if isinstance(rec.get("ping"), list) for e in rec["ping"]])
+    if any(counts):
+        print("Connection speed (average round trip, seats): %s" % format_rtt_buckets(counts))
 
 
 # The counter names the relay stores (relay/Relay.gd STATS_CTF_KEYS / STATS_JOIN_KEYS);
@@ -180,7 +214,8 @@ def _count(value):
 def events_summary(records):
     """Issue #1271: totals of the optional "events" object over `records`.
     Returns {"ctf_records", "ctf": {key: total}, "join_records", "joins":
-    {key: total}, "relay": (seats, {avg, p95, max})}. Records without events
+    {key: total}, "relay": (seats, {avg, p95, max}), "relay_buckets": [count per
+    RTT bucket, #1376]}. Records without events
     (older hosts, quiet matches) are skipped."""
     ctf = Counter()
     joins = Counter()
@@ -209,7 +244,8 @@ def events_summary(records):
     seats, means = ping_summary(relay_records)
     return {"ctf_records": ctf_records, "ctf": ctf, "join_records": join_records, "joins": joins,
             "lobby_records": lobby_records,
-            "relay": (seats, means)}
+            "relay": (seats, means),
+            "relay_buckets": rtt_bucket_counts([e for r in relay_records for e in r["ping"]])}
 
 
 def print_events(records, lobbies=0):  # `lobbies`: every lobby record, active or not
@@ -230,6 +266,8 @@ def print_events(records, lobbies=0):  # `lobbies`: every lobby record, active o
     if seats:
         shown = ["%.0f" % means[f] if means[f] is not None else "-" for f in ("avg", "p95", "max")]
         print("Relay phone ping: %d phone-matches; avg (n-weighted) / p95 (mean) / max (ms): %s" % (seats, " / ".join(shown)))
+        if any(summary["relay_buckets"]):
+            print("Relay phone connection speed (average round trip): %s" % format_rtt_buckets(summary["relay_buckets"]))
 
 
 if __name__ == "__main__":
