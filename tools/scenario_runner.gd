@@ -1404,6 +1404,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"bot_comes_down_from_a_high_ledge_1309",
 	"bot_drops_only_onto_wide_ground_1309",
 	"sudden_death_rocks_fall_under_a_roof_1364",
+	"overtime_objective_or_wipe_out_wins_1365",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -4640,6 +4641,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_bot_drops_only_onto_wide_ground_1309()
 		"sudden_death_rocks_fall_under_a_roof_1364":
 			return await _scenario_sudden_death_rocks_fall_under_a_roof_1364()
+		"overtime_objective_or_wipe_out_wins_1365":
+			return await _scenario_overtime_objective_or_wipe_out_wins_1365()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -37839,9 +37842,10 @@ func _scenario_soccer_level_at_time_goes_to_sudden_death() -> Array[String]:
 	for player: RigidBody2D in players:
 		if not player.alive:
 			failures.append("a fighter was out at the start of overtime")
-	mode.score_goal(0)
-	if int(mode.scores[0]) != 0:
-		failures.append("a goal counted in overtime (a golden goal)")
+	# #1365: the ball stays in play from a centre kick-off, and a goal would win
+	# (overtime_objective_or_wipe_out_wins_1365); here a KO decides it.
+	if mode.ball == null or not is_instance_valid(mode.ball):
+		failures.append("the ball was taken off for overtime")
 	players[0].strike_landed.emit(players[1], 5.0, Vector2.ZERO, false)
 	if not await _await_condition(func() -> bool: return rm.team_score(0) == 1, 3000):
 		failures.append("one hit in overtime did not decide the round")
@@ -66748,3 +66752,85 @@ func _overtime_rain_1364(kind: String, path: String, failures: Array[String]) ->
 	elif total == 0:
 		failures.append("%s: %d rocks fell and none hit a player standing still" % [label, rocks])
 	await _teardown(rig["stage"])
+
+## #1365: a CTF or Soccer match level at the clock goes to an overtime the
+## objective can still win: the flags stay in play and the next capture wins, the
+## ball is kicked off from the centre and the next goal wins. Neither overtime
+## ends in the 60 s draw that used to restart the match at 0-0. (A wipe-out still
+## wins: `ctf_level_at_time_goes_to_sudden_death`, `soccer_level_at_time_...`.)
+func _scenario_overtime_objective_or_wipe_out_wins_1365() -> Array[String]:
+	var failures: Array[String] = []
+	await _ctf_overtime_1365(failures)
+	await _soccer_overtime_1365(failures)
+	_scenario_completed = true
+	return failures
+
+## CTF: past the old backstop, then a real touch and a real capture, through the
+## per-tick checks, win the match.
+func _ctf_overtime_1365(failures: Array[String]) -> void:
+	var rig: Dictionary = _ctf_rig(4)
+	var rm: Node = rig["rm"]
+	var players: Array[RigidBody2D] = rig["players"]
+	var mode: Node = await _ctf_start(rig, failures)
+	if mode == null:
+		return
+	mode.time_left = 0.05
+	if not await _await_condition(func() -> bool: return mode.overtime and rm.tiebreaker() != null, 3000):
+		failures.append("ctf: a level score at the clock started no overtime")
+	elif await _overtime_outlasts_the_backstop_1365(rm, mode, "ctf", failures):
+		if int(mode.state[0]) != mode.HOME or int(mode.state[1]) != mode.HOME:
+			failures.append("ctf: the flags were not both home in overtime")
+		players[0].teleport_to(mode.home_position(1))
+		if not await _await_condition(func() -> bool: return int(mode.carrier[1]) == 0, 2000):
+			failures.append("ctf: touching the enemy flag in overtime did not pick it up")
+		else:
+			var captured: Array[int] = []
+			mode.flag_captured.connect(func(team: int, _slot: int) -> void: captured.append(team))
+			players[0].teleport_to(mode.base_rect(0).get_center())
+			if not await _await_condition(func() -> bool: return rm.team_score(0) == 1, 3000):
+				failures.append("ctf: a capture in overtime did not win the match (phase %s)" % rm.lobby_phase())
+			elif captured != [0]:
+				failures.append("ctf: the match was won without Red's capture (captures %s)" % [captured])
+	await _teardown(rig["stage"])
+
+## Soccer: a centre kick-off, past the old backstop, then the ball into Blue's
+## goal is Red's winning goal.
+func _soccer_overtime_1365(failures: Array[String]) -> void:
+	var rig: Dictionary = _soccer_rig(4)
+	var rm: Node = rig["rm"]
+	if not await _mode_started(rig):
+		failures.append("soccer: the round never started")
+		await _teardown(rig["stage"])
+		return
+	var mode: Node = rm.game_mode_node()
+	mode.time_left = 0.1
+	if not await _await_condition(func() -> bool: return mode.overtime and rm.tiebreaker() != null, 3000):
+		failures.append("soccer: a level score at the clock started no overtime")
+	elif mode.ball == null or not is_instance_valid(mode.ball):
+		failures.append("soccer: the ball was taken off for overtime")
+	else:
+		if mode.ball.global_position.distance_to(mode._ball_spawn()) > 40.0:
+			failures.append("soccer: overtime did not kick off from the centre (ball at %s)" % mode.ball.global_position)
+		if await _overtime_outlasts_the_backstop_1365(rm, mode, "soccer", failures):
+			var ball: RigidBody2D = mode.ball
+			ball.linear_velocity = Vector2.ZERO
+			ball.global_position = mode._goal_rect(1).get_center()
+			if not await _await_condition(func() -> bool: return rm.team_score(0) == 1, 3000):
+				failures.append("soccer: a goal in overtime did not win the match (phase %s)" % rm.lobby_phase())
+	await _teardown(rig["stage"])
+
+## Runs an overtime past the old 60 s draw: it must still be on, nobody scored.
+## False when it is over (the old draw ended the round and freed the mode).
+func _overtime_outlasts_the_backstop_1365(rm: Node, mode: Node, label: String, failures: Array[String]) -> bool:
+	var tb: Node = rm.tiebreaker()
+	tb.elapsed = preload("res://scripts/Tiebreaker.gd").OVERTIME_BACKSTOP_SEC - 0.2
+	await _await_ticks(30)
+	if not is_instance_valid(mode) or not is_instance_valid(tb) or bool(tb.drawn) or rm.tiebreaker() != tb:
+		failures.append("%s: the overtime ended in a draw at the 60 s backstop, which restarts the match" % label)
+		return false
+	if rm.lobby_phase() == "round_end" or not mode.overtime:
+		failures.append("%s: the match did not play on past 60 s of overtime (phase %s)" % [label, rm.lobby_phase()])
+		return false
+	if int(mode.scores[0]) != 0 or int(mode.scores[1]) != 0:
+		failures.append("%s: the score moved past the backstop (%s)" % [label, mode.scores])
+	return true
