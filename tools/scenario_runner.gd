@@ -1403,6 +1403,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"bot_head_beside_a_wall_is_not_planted_1299",
 	"bot_comes_down_from_a_high_ledge_1309",
 	"bot_drops_only_onto_wide_ground_1309",
+	"sudden_death_rocks_fall_under_a_roof_1364",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -4637,6 +4638,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_bot_comes_down_from_a_high_ledge_1309()
 		"bot_drops_only_onto_wide_ground_1309":
 			return await _scenario_bot_drops_only_onto_wide_ground_1309()
+		"sudden_death_rocks_fall_under_a_roof_1364":
+			return await _scenario_sudden_death_rocks_fall_under_a_roof_1364()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -66629,3 +66632,119 @@ func _scenario_bot_drops_only_onto_wide_ground_1309() -> Array[String]:
 		failures.append("a desperate bot dropped towards a narrow landing (it is at %s)" % player.global_position)
 	await _teardown(stage)
 	return failures
+
+## #1364: on a stage closed by a roof (both CTF halls, every Soccer pitch), the
+## Sudden Death rain starts under the roof and reaches the players; a stage with
+## no ceiling (Quarry, whose small "Roof" is only a ledge) still rains from above
+## the view. Each full overtime runs the clock out on a level score, skips the
+## tiebreaker to its fastest rain, and needs every rock's warning, landing and
+## shatter below the roof and at least one rock to hit a player standing still.
+func _scenario_sudden_death_rocks_fall_under_a_roof_1364() -> Array[String]:
+	var failures: Array[String] = []
+	for path: String in ["res://scenes/stages/Dunes.tscn", "res://scenes/stages/Cage.tscn"]:
+		var rig: Dictionary = _soccer_rig(2, path)
+		await _rain_starts_1364(rig, path.get_file(), true, failures)
+	var open: Dictionary = _mode_rig(2, "")
+	var quarry: Array[PackedScene] = [load("res://scenes/stages/Quarry.tscn")]
+	open["rm"].stage_scenes = quarry
+	await _rain_starts_1364(open, "Quarry.tscn", false, failures)
+	for case: Array in [["ctf", "res://scenes/stages/Bastion.tscn"], ["ctf", "res://scenes/stages/Stronghold.tscn"],
+			["soccer", "res://scenes/stages/Pitch.tscn"]]:
+		await _overtime_rain_1364(str(case[0]), str(case[1]), failures)
+	_scenario_completed = true
+	return failures
+
+## The bottom of `stage`'s roof, or INF when it has none.
+func _roof_bottom_1364(stage: Node) -> float:
+	var roof: Node = stage.get_node_or_null("Roof")
+	if roof == null:
+		return INF
+	return (roof as Node2D).global_position.y + float(roof.get("size").y) * 0.5
+
+## Starts `rig`'s round, then asks a fresh tiebreaker where 40 rocks would start:
+## under the roof when `roofed`, else exactly at the old height above the view.
+func _rain_starts_1364(rig: Dictionary, label: String, roofed: bool, failures: Array[String]) -> void:
+	var rm: Node = rig["rm"]
+	if not await _await_condition(func() -> bool: return rm.lobby_phase() == "playing" and rm._current_stage != null, 5000):
+		failures.append("%s: the round never started" % label)
+		await _teardown(rig["stage"])
+		return
+	await _await_ticks(2)
+	var stage: Node = rm._current_stage
+	var tb: Node = preload("res://scripts/Tiebreaker.gd").new()
+	tb.setup(rm)
+	rm.add_child(tb)
+	tb._rain_rng = RandomNumberGenerator.new()
+	tb._rain_rng.seed = 1364
+	var view: Rect2 = stage.get_view_rect()
+	var above: float = view.position.y - preload("res://scripts/Tiebreaker.gd").RAIN_TOP_MARGIN
+	var roof: float = _roof_bottom_1364(stage)
+	for i in 40:
+		var start: Vector2 = tb.rain_start(view, stage, 28.0)
+		if roofed and not start.y - 28.0 > roof:
+			failures.append("%s: a rock starts at %s, not under the roof (bottom y=%.0f)" % [label, start, roof])
+			break
+		if not roofed and not is_equal_approx(start.y, above):
+			failures.append("%s: with no ceiling a rock starts at %s, not above the view (y=%.0f)" % [label, start, above])
+			break
+	tb.queue_free()
+	await _teardown(rig["stage"])
+
+## A full overtime on a roofed stage: `kind` is "ctf" or "soccer".
+func _overtime_rain_1364(kind: String, path: String, failures: Array[String]) -> void:
+	var label: String = "%s on %s" % [kind, path.get_file()]
+	var rig: Dictionary = _ctf_rig(4, path) if kind == "ctf" else _soccer_rig(4, path)
+	var rm: Node = rig["rm"]
+	if not await _mode_started(rig):
+		failures.append("%s: the round never started" % label)
+		await _teardown(rig["stage"])
+		return
+	var mode: Node = rm.game_mode_node()
+	var stage: Node = rm._current_stage
+	var roof: float = _roof_bottom_1364(stage)
+	var spawns: Array[Vector2] = stage.get_spawn_points()
+	var players: Array[RigidBody2D] = rig["players"]
+	for i in players.size():
+		players[i].teleport_to(spawns[i % spawns.size()])
+		players[i].spawn_protected = false
+	await _await_ticks(3)
+	mode.time_left = 0.05
+	if not await _await_condition(func() -> bool: return rm.tiebreaker() != null, 3000):
+		failures.append("%s: running the clock out on a level score started no Sudden Death" % label)
+		await _teardown(rig["stage"])
+		return
+	var tb: Node = rm.tiebreaker()
+	tb.elapsed = 40.0 # the fastest rain, well short of the 60 s draw
+	var seen: Dictionary = {}
+	var hits: Dictionary = {}
+	var rocks: int = 0
+	for _tick in 1200:
+		await physics_frame
+		if rm.lobby_phase() == "round_end" or not is_instance_valid(tb):
+			break
+		for child: Node in tb.get_children():
+			if not child.has_method("state_name"):
+				continue
+			var id: int = child.get_instance_id()
+			var state: String = child.state_name()
+			hits[id] = maxi(int(hits.get(id, 0)), child.hit_count())
+			if state == seen.get(id, ""):
+				continue
+			seen[id] = state
+			if state == "warning":
+				rocks += 1
+				if not child.rock_position().y - 28.0 > roof:
+					failures.append("%s: a rock hangs at %s, above the roof's bottom (y=%.0f)" % [label, child.rock_position(), roof])
+				var landing: Vector2 = child.landing_point()
+				if not is_nan(landing.y) and not landing.y > roof:
+					failures.append("%s: a rock's warning marks %s, on the roof" % [label, landing])
+			elif state == "shattered" and not child.rock_position().y > roof:
+				failures.append("%s: a rock shattered at %s, on the roof" % [label, child.rock_position()])
+	var total: int = 0
+	for id: int in hits:
+		total += int(hits[id])
+	if rocks == 0:
+		failures.append("%s: no rock fell in the overtime" % label)
+	elif total == 0:
+		failures.append("%s: %d rocks fell and none hit a player standing still" % [label, rocks])
+	await _teardown(rig["stage"])
