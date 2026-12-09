@@ -137,7 +137,7 @@ func _mark_team_zones() -> void:
 ## own colours) take the mood's platform colour, and so does every part with a
 ## `set_platform_color()` -- `scenes/parts/Platform.tscn`, the plain platform
 ## most stages are built from, among them. A mood with a `platform_rim` (Night,
-## #1366) also outlines each of them in it.
+## #1366; Dusk, #1367) also outlines each of them in it.
 func _tint_bodies(node: Node) -> void:
 	for child in node.get_children():
 		if child.has_method("set_platform_color"):
