@@ -1403,6 +1403,8 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"bot_head_beside_a_wall_is_not_planted_1299",
 	"bot_comes_down_from_a_high_ledge_1309",
 	"bot_drops_only_onto_wide_ground_1309",
+	"soccer_ball_not_driven_into_terrain_by_bots_1368",
+	"soccer_ball_cannot_cross_floor_roof_or_walls_1368",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -4637,6 +4639,10 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_bot_comes_down_from_a_high_ledge_1309()
 		"bot_drops_only_onto_wide_ground_1309":
 			return await _scenario_bot_drops_only_onto_wide_ground_1309()
+		"soccer_ball_not_driven_into_terrain_by_bots_1368":
+			return await _scenario_soccer_ball_not_driven_into_terrain_by_bots_1368()
+		"soccer_ball_cannot_cross_floor_roof_or_walls_1368":
+			return await _scenario_soccer_ball_cannot_cross_floor_roof_or_walls_1368()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -66628,4 +66634,156 @@ func _scenario_bot_drops_only_onto_wide_ground_1309() -> Array[String]:
 	if off_ledge >= 0.0:
 		failures.append("a desperate bot dropped towards a narrow landing (it is at %s)" % player.global_position)
 	await _teardown(stage)
+	return failures
+
+## #1368: where the ball is wrong, or "": its centre inside terrain, or past a
+## pitch's floor (middle y=300), end walls (middle x=+-1036) or roof (middle
+## y=-400). Pitch, Dunes and Cage share those.
+func _soccer_ball_wrong_1368(ball: RigidBody2D) -> String:
+	var at: Vector2 = ball.global_position
+	if at.y > 300.0 and absf(at.x) < 1008.0:
+		return "below the floor at %s" % at.round()
+	if absf(at.x) > 1036.0 and at.y < 320.0 and at.y > -420.0:
+		return "through an end wall at %s" % at.round()
+	if at.y < -400.0 and absf(at.x) < 1008.0:
+		return "through the roof at %s" % at.round()
+	var query := PhysicsPointQueryParameters2D.new()
+	query.position = at
+	query.collision_mask = 1
+	query.exclude = [ball.get_rid()]
+	for hit: Dictionary in ball.get_world_2d().direct_space_state.intersect_point(query, 8):
+		var body: Object = hit.get("collider")
+		if body is Node and not (body as Node).is_in_group("players"):
+			return "centre inside %s at %s" % [(body as Node).name, at.round()]
+	return ""
+
+## #1368: eight bots playing Soccer on Pitch (match seed 1368, bot seed 0). At
+## tick 256 a crowd of pickaxes strikes the ball resting on the floor, and on
+## main one physics step drove it from rest 35 px into the 40 px slab (centre
+## y 252 -> 287): the strike's speed was made inside the solve, where continuous
+## collision cannot see it, and a little more carries it out of the far side.
+## With the ball's sweep, no tick of the first 8 s leaves it inside terrain.
+func _scenario_soccer_ball_not_driven_into_terrain_by_bots_1368() -> Array[String]:
+	var failures: Array[String] = []
+	var stage: Node2D = _new_empty_stage()
+	var container := Node2D.new()
+	container.name = "ModeContainer"
+	stage.add_child(container)
+	var roster := StubRosterScript.new()
+	roster.name = "ModeRoster"
+	var paths: Array[NodePath] = []
+	var players: Array[RigidBody2D] = []
+	var teams: Dictionary = {}
+	for i in 8:
+		var player: RigidBody2D = _spawn_player(stage, Vector2(float(i) * 100.0 - 350.0, -600.0))
+		player.name = "ModeP%d" % i
+		players.append(player)
+		paths.append(NodePath("../ModeP%d" % i))
+		roster.slots.append(i)
+		teams[i] = i % 2
+	stage.add_child(roster)
+	var rm := RoundManagerScript.new()
+	rm.name = "ModeRM"
+	rm.player_paths = paths
+	var pitches: Array[PackedScene] = [load("res://scenes/stages/Pitch.tscn"), load("res://scenes/stages/Dunes.tscn"), load("res://scenes/stages/Cage.tscn")]
+	rm.stage_scenes = pitches
+	rm.arena_container_path = NodePath("../ModeContainer")
+	rm.controller_server_path = NodePath("../ModeRoster")
+	rm.round_end_pause_sec = 30.0
+	rm.min_players_to_start = 2
+	rm.game_mode = GameModesType.SOCCER
+	rm.match_seed = 1368
+	rm._team_mode = true
+	rm._teams = teams
+	stage.add_child(rm)
+	var rig: Dictionary = {"stage": stage, "rm": rm, "players": players, "roster": roster}
+	if not await _mode_started(rig):
+		failures.append("the Soccer round never started")
+		await _teardown(stage)
+		return failures
+	var mode: Node = rm.game_mode_node()
+	for i in 8:
+		var bot: Node = BotScript.new()
+		bot.rng.seed = BOT_SEED + i
+		bot.player = players[i]
+		bot.output = players[i].set_input_vector
+		stage.add_child(bot)
+	var fastest: float = 0.0
+	for t in 480:
+		await physics_frame
+		if not is_instance_valid(mode) or rm.lobby_phase() != "playing":
+			break
+		var ball: RigidBody2D = mode.ball
+		if ball == null or not is_instance_valid(ball) or ball.freeze:
+			continue
+		fastest = maxf(fastest, ball.linear_velocity.length())
+		var wrong: String = _soccer_ball_wrong_1368(ball)
+		if wrong != "":
+			failures.append("tick %d: the ball's %s (v %s)" % [t, wrong, ball.linear_velocity.round()])
+			break
+	print("      8 bots, 8 s of Soccer on Pitch: fastest ball %.0f px/s" % fastest)
+	if fastest < 500.0:
+		failures.append("the bots never struck the ball hard (fastest %.0f px/s), so this proves nothing" % fastest)
+	await _teardown(stage)
+	return failures
+
+## #1368: a step that carries the ball past the middle of the floor, the roof or
+## an end wall -- as a strike made inside the solve can -- leaves it on the side
+## it came from, bounced back off the surface, never out of the pitch. Driven by
+## moving the ball through the slab within one tick, the motion continuous
+## collision cannot see (no velocity of its own); on main the solver then
+## pushes it out of the far side.
+func _scenario_soccer_ball_cannot_cross_floor_roof_or_walls_1368() -> Array[String]:
+	var failures: Array[String] = []
+	var rig: Dictionary = _soccer_rig(2)
+	var rm: Node = rig["rm"]
+	if not await _mode_started(rig):
+		failures.append("the Soccer round never started")
+		await _teardown(rig["stage"])
+		return failures
+	var mode: Node = rm.game_mode_node()
+	mode._active = false # no clock, goals or out-of-play reset: only the ball's own physics
+	for player: RigidBody2D in rig["players"]:
+		player.teleport_to(Vector2(0.0, -200.0))
+		_brace(player)
+	var ball: RigidBody2D = mode.ball
+	# [label, resting at, carried to, the direction it was carried]
+	var cases: Array = [
+		["floor", Vector2(-300.0, 250.0), Vector2(-300.0, 306.0), Vector2(0.0, 1500.0)],
+		["roof", Vector2(-300.0, -350.0), Vector2(-300.0, -406.0), Vector2(0.0, -1500.0)],
+		["right wall", Vector2(978.0, 0.0), Vector2(1042.0, 0.0), Vector2(1500.0, 0.0)],
+		["left wall", Vector2(-978.0, 0.0), Vector2(-1042.0, 0.0), Vector2(-1500.0, 0.0)],
+	]
+	for case: Array in cases:
+		var label: String = case[0]
+		var rest: Vector2 = case[1]
+		var into: Vector2 = case[3]
+		ball.freeze = false
+		ball.gravity_scale = 0.0
+		ball.sleeping = false
+		ball.global_position = rest
+		PhysicsServer2D.body_set_state(ball.get_rid(), PhysicsServer2D.BODY_STATE_TRANSFORM, ball.global_transform)
+		ball.linear_velocity = Vector2.ZERO
+		await _await_ticks(3)
+		# Moved, with no velocity for continuous collision to see: as a strike made
+		# inside the solve leaves it. On main the solver pushes it out of the far side.
+		ball.sleeping = false
+		ball.global_position = case[2]
+		PhysicsServer2D.body_set_state(ball.get_rid(), PhysicsServer2D.BODY_STATE_TRANSFORM, ball.global_transform)
+		ball.linear_velocity = Vector2.ZERO
+		var worst: String = ""
+		for i in 6:
+			await physics_frame
+			var wrong: String = _soccer_ball_wrong_1368(ball)
+			if wrong != "" and worst == "":
+				worst = wrong
+		if worst != "":
+			failures.append("%s: carried into it in one step, the ball ended %s" % [label, worst])
+		elif (ball.global_position - rest).dot(into.normalized()) > 30.0:
+			failures.append("%s: the ball is not back on its own side (at %s)" % [label, ball.global_position.round()])
+		elif ball.linear_velocity.dot(into) > 0.0:
+			failures.append("%s: the ball still heads into the surface (v %s), not bounced off it" % [label, ball.linear_velocity.round()])
+	ball.gravity_scale = mode.BALL_GRAVITY_SCALE
+	await _teardown(rig["stage"])
+	_scenario_completed = true
 	return failures
