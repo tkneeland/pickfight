@@ -28,6 +28,7 @@ extends Node
 ## it. Preloaded by path, never referenced by `class_name` (CLAUDE.md).
 
 const RespawnScript := preload("res://scripts/Respawn.gd")
+const SoccerBallScript := preload("res://scripts/SoccerBall.gd")
 const ModeKitScript := preload("res://scripts/ModeKit.gd")
 const UiThemeScript := preload("res://scripts/UiTheme.gd")
 const HostSettingsScript := preload("res://scripts/HostSettings.gd")
@@ -227,7 +228,11 @@ func _ball_spawn() -> Vector2:
 # --- The ball ------------------------------------------------------------------
 
 func _build_ball() -> void:
-	ball = RigidBody2D.new()
+	# Its own script sweeps each step against terrain, so a strike made inside the
+	# solve cannot carry it through the floor, roof or walls (#1368).
+	var swept: RigidBody2D = SoccerBallScript.new()
+	swept.set("radius", BALL_RADIUS)
+	ball = swept
 	ball.name = "SoccerBall"
 	ball.add_to_group("soccer_ball")
 	# On the world and head layers, so bodies and weapon heads both strike it.
@@ -272,6 +277,8 @@ func _place_ball() -> void:
 	if ball == null:
 		return
 	ball.freeze = false
+	if ball.has_method("forget_previous_position"):
+		ball.forget_previous_position() # a placement, not motion: never swept (#1368)
 	ball.global_position = _ball_spawn()
 	PhysicsServer2D.body_set_state(ball.get_rid(), PhysicsServer2D.BODY_STATE_TRANSFORM, ball.global_transform)
 	ball.linear_velocity = Vector2.ZERO
