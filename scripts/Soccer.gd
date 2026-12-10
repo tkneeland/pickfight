@@ -18,9 +18,10 @@ extends Node
 ## in play and stops during the goal pause and the kick-off. When it runs out
 ## the team with more goals wins; a level score plays the shared Sudden Death
 ## tiebreaker (`Tiebreaker.gd`, #554/#556) in place, announced "Overtime!", as
-## Stock's time-limit tie does (`RoundManager.begin_overtime`). There is no
-## golden goal: in overtime the ball goes and the first KO wins. The clock has
-## no display of its own.
+## Stock's time-limit tie does (`RoundManager.begin_overtime`). In overtime the
+## ball stays in play from a centre kick-off and the first goal wins; KOs are
+## final, so wiping out the other team wins too; there is no 60 s draw (#1365,
+## replacing #1012's "no golden goal").
 ##
 ## Like every mode it never touches `RoundManager._scores`: the round ends by
 ## eliminating the losing team, and the normal last-team-standing rule scores
@@ -315,11 +316,12 @@ func _physics_process(delta: float) -> void:
 		if _pause_left <= 0.0:
 			_kick_off()
 		return
-	time_left = maxf(time_left - delta, 0.0)
-	_update_hud()
-	if time_left <= 0.0:
-		_time_up()
-		return
+	if not overtime: # overtime has no clock (#1365)
+		time_left = maxf(time_left - delta, 0.0)
+		_update_hud()
+		if time_left <= 0.0:
+			_time_up()
+			return
 	if ball.linear_velocity.length() > BALL_MAX_SPEED:
 		ball.linear_velocity = ball.linear_velocity.normalized() * BALL_MAX_SPEED
 	_check_thump(delta)
@@ -342,17 +344,17 @@ func _time_up() -> void:
 			tied.append(slot)
 	tied.sort()
 	begin_tiebreak(tied)
-	ball.queue_free()
-	ball = null
-	_stuck_sec = 0.0
 	round_manager.begin_overtime(tied)
 	callout.emit(&"announce_overtime")
 
 ## The tiebreaker started among `slots` (here from the clock, or a double-KO
 ## replay run by `RoundManager`): everyone is back at once and no respawn timer
-## outlives the whistle (#1106), as Capture the Flag does (#1013).
+## outlives the whistle (#1106), as Capture the Flag does (#1013). The ball is
+## kicked off from the centre and stays in play: the next goal wins (#1365).
 func begin_tiebreak(slots: Array[int]) -> void:
 	overtime = true
+	_stuck_sec = 0.0
+	_place_ball()
 	for slot: int in slots:
 		var player: Node2D = _watched.get(slot)
 		if player != null and is_instance_valid(player) and not bool(player.alive) and _respawner.is_pending(slot):
@@ -427,7 +429,7 @@ func _check_out_of_play() -> void:
 ## `team` scores. The player credited is the last of that team to have touched
 ## the ball (none for an own goal). Public so a scenario can drive it.
 func score_goal(team: int) -> void:
-	if not _active or _finished or overtime or _pause_left > 0.0:
+	if not _active or _finished or _pause_left > 0.0:
 		return
 	scores[team] = int(scores[team]) + 1
 	var scorer: int = _last_touch if _last_touch != -1 and team_of(_last_touch) == team else -1
@@ -439,11 +441,17 @@ func score_goal(team: int) -> void:
 	ball.freeze = true
 	_stuck_sec = 0.0
 	_update_hud()
-	if int(scores[team]) >= goals_to_win:
-		_win(team)
+	if int(scores[team]) >= goals_to_win or overtime:
+		_win(team) # in overtime the first goal wins (#1365)
 		return
 	_pause_left = goal_pause_sec
 	_show_goal(true)
+
+## Whether the shared Sudden Death may end this overtime as a draw at its 60 s
+## backstop: never (#1365). A draw would restart the one-round match at 0-0; it
+## goes on until a goal or a wipe-out decides it, the rock rain escalating.
+func overtime_never_draws() -> bool:
+	return overtime
 
 ## Whether a goal has won the round, so the eliminations after it are no KOs (#521).
 func is_won() -> bool:

@@ -4,7 +4,9 @@ extends Node
 ## record to the relay: per-weapon damage, hits and KOs by real players, the
 ## mode, the stages played, the format and the match length. Nothing that names
 ## a player, a seat, a device or an account is ever in it; the relay never logs
-## or stores an IP.
+## or stores an IP. Ping entries also carry a coarse round-trip band
+## (`rtt_bucket`, #1376: six fixed ranges of the average); no region, country or
+## other location field exists in a record.
 ##
 ## Transport. The relay (Godot `accept_stream`) cannot serve a plain HTTP POST,
 ## so, like the feedback button (#262, `FeedbackSender.gd`), the record rides
@@ -26,6 +28,13 @@ const PING_MAX_ENTRIES: int = 8
 const EVENT_COUNT_MAX: int = 100000
 ## The fields of a relay phone's ping entry (`events.relay_ping`).
 const RELAY_PING_FIELDS: PackedStringArray = ["avg", "p95", "max", "n"]
+## Issue #1376: a coarse connection-speed band on every ping entry, so slow links
+## show up in the stats without recording where anyone is. `rtt_bucket` is the
+## entry's AVERAGE round trip (`avg`, ms) cut at these edges, each bucket
+## including its lower edge: 0 = under 30, 1 = 30-60, 2 = 60-100, 3 = 100-150,
+## 4 = 150-250, 5 = 250 and over. Left out when `avg` was not measured (-1).
+## Keep the edges and the count equal to Relay.STATS_RTT_BUCKET_COUNT.
+const RTT_BUCKET_EDGES_MSEC: PackedInt32Array = [30, 60, 100, 150, 250]
 
 var _peer: WebSocketPeer
 var _payload: String = ""
@@ -67,7 +76,7 @@ static func build_record(stats: RefCounted, mode: String, stages: Array, format:
 	# a longer list) with the most samples kept. Never a slot, name or colour.
 	var ping_list: Variant = stats.get("ping")
 	if ping_list is Array:
-		var entries: Array = MatchStatsScript.ping_entries(ping_list, true, PING_MAX_ENTRIES)
+		var entries: Array = _with_rtt_buckets(MatchStatsScript.ping_entries(ping_list, true, PING_MAX_ENTRIES))
 		if not entries.is_empty():
 			record["ping"] = entries
 	if with_events:
@@ -107,10 +116,31 @@ static func _build_events(stats: RefCounted, with_joins: bool = true, live_ctf: 
 		events["joins"] = joins
 	var relay_ping: Variant = stats.get("relay_ping")
 	if relay_ping is Array:
-		var entries: Array = MatchStatsScript.ping_entries(relay_ping, false, PING_MAX_ENTRIES, RELAY_PING_FIELDS)
+		var entries: Array = _with_rtt_buckets(MatchStatsScript.ping_entries(relay_ping, false, PING_MAX_ENTRIES, RELAY_PING_FIELDS))
 		if not entries.is_empty():
 			events["relay_ping"] = entries
 	return events
+
+## The connection-speed bucket (0..5, see RTT_BUCKET_EDGES_MSEC) of an average
+## round trip of `avg_msec` ms, or -1 when it was not measured (negative).
+static func rtt_bucket(avg_msec: int) -> int:
+	if avg_msec < 0:
+		return -1
+	var bucket: int = 0
+	for edge: int in RTT_BUCKET_EDGES_MSEC:
+		if avg_msec >= edge:
+			bucket += 1
+	return bucket
+
+## `entries` (fresh dictionaries from MatchStats.ping_entries) each given its
+## `rtt_bucket`, derived from the entry's `avg`; an entry without a measured
+## `avg` gets none. Adds no other field.
+static func _with_rtt_buckets(entries: Array) -> Array:
+	for entry: Dictionary in entries:
+		var bucket: int = rtt_bucket(int(entry.get("avg", -1)))
+		if bucket >= 0:
+			entry["rtt_bucket"] = bucket
+	return entries
 
 ## `source`'s `keys` as non-negative ints, {} when every one is zero or missing.
 static func _counts_of(source: Variant, keys: PackedStringArray) -> Dictionary:

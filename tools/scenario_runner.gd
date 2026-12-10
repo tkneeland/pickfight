@@ -1405,6 +1405,10 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"bot_drops_only_onto_wide_ground_1309",
 	"soccer_ball_not_driven_into_terrain_by_bots_1368",
 	"soccer_ball_cannot_cross_floor_roof_or_walls_1368",
+	"sudden_death_rocks_fall_under_a_roof_1364",
+	"overtime_objective_or_wipe_out_wins_1365",
+	"rtt_bucket_edges_and_record_shape_1376",
+	"relay_validates_rtt_bucket_1376",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -4643,6 +4647,14 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_soccer_ball_not_driven_into_terrain_by_bots_1368()
 		"soccer_ball_cannot_cross_floor_roof_or_walls_1368":
 			return await _scenario_soccer_ball_cannot_cross_floor_roof_or_walls_1368()
+		"sudden_death_rocks_fall_under_a_roof_1364":
+			return await _scenario_sudden_death_rocks_fall_under_a_roof_1364()
+		"overtime_objective_or_wipe_out_wins_1365":
+			return await _scenario_overtime_objective_or_wipe_out_wins_1365()
+		"rtt_bucket_edges_and_record_shape_1376":
+			return _scenario_rtt_bucket_edges_and_record_shape_1376()
+		"relay_validates_rtt_bucket_1376":
+			return await _scenario_relay_validates_rtt_bucket_1376()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -37842,9 +37854,10 @@ func _scenario_soccer_level_at_time_goes_to_sudden_death() -> Array[String]:
 	for player: RigidBody2D in players:
 		if not player.alive:
 			failures.append("a fighter was out at the start of overtime")
-	mode.score_goal(0)
-	if int(mode.scores[0]) != 0:
-		failures.append("a goal counted in overtime (a golden goal)")
+	# #1365: the ball stays in play from a centre kick-off, and a goal would win
+	# (overtime_objective_or_wipe_out_wins_1365); here a KO decides it.
+	if mode.ball == null or not is_instance_valid(mode.ball):
+		failures.append("the ball was taken off for overtime")
 	players[0].strike_landed.emit(players[1], 5.0, Vector2.ZERO, false)
 	if not await _await_condition(func() -> bool: return rm.team_score(0) == 1, 3000):
 		failures.append("one hit in overtime did not decide the round")
@@ -62389,7 +62402,7 @@ func _last_json_line_1195(path: String) -> Dictionary:
 	var parsed: Variant = JSON.parse_string(lines[lines.size() - 1]) if lines.size() > 0 else null
 	return parsed if parsed is Dictionary else {}
 ## The match-end ping list: six numeric fields and nothing that names a seat.
-func _check_ping_list_1195(failures: Array[String], what: String, list: Variant, want_n: int) -> void:
+func _check_ping_list_1195(failures: Array[String], what: String, list: Variant, want_n: int, with_bucket: bool = false) -> void:
 	if not list is Array or (list as Array).size() != want_n:
 		failures.append("%s: ping list %s, expected %d entries" % [what, list, want_n])
 		return
@@ -62399,10 +62412,18 @@ func _check_ping_list_1195(failures: Array[String], what: String, list: Variant,
 			continue
 		var keys: Array = (entry as Dictionary).keys()
 		keys.sort()
-		if keys != ["avg", "felt", "host_leg", "max", "n", "p95"]:
-			failures.append("%s: entry fields %s, expected exactly avg/p95/max/n/felt/host_leg" % [what, keys])
+		# #1376: the telemetry record's entries (not the local balance log's) add `rtt_bucket` for a measured average.
+		var want_keys: Array = ["avg", "felt", "host_leg", "max", "n", "p95"]
+		if with_bucket and int(entry.get("avg", -1)) >= 0:
+			want_keys = ["avg", "felt", "host_leg", "max", "n", "p95", "rtt_bucket"]
+		if keys != want_keys:
+			failures.append("%s: entry fields %s, expected exactly %s" % [what, keys, want_keys])
 		for key: Variant in keys:
 			var v: Variant = entry[key]
+			if key == "rtt_bucket":
+				if not v is int or int(v) < 0 or int(v) > 5 or int(v) != StatsSenderScript372.rtt_bucket(int(entry["avg"])):
+					failures.append("%s: rtt_bucket %s does not match avg %s" % [what, v, entry["avg"]])
+				continue
 			if not (v is int or v is float) or float(v) < -1.0 or float(v) > 60000.0:
 				failures.append("%s: %s = %s is not a number in -1..60000" % [what, key, v])
 func _scenario_match_end_logs_ping_stats_1195() -> Array[String]:
@@ -62455,14 +62476,14 @@ func _scenario_match_end_logs_ping_stats_1195() -> Array[String]:
 	else:
 		var record: Dictionary = records[0]
 		print("      record ping: %s" % [record.get("ping")])
-		_check_ping_list_1195(failures, "telemetry", record.get("ping"), 1)
+		_check_ping_list_1195(failures, "telemetry", record.get("ping"), 1, true)
 		if record.get("ping") is Array and not (record["ping"] as Array).is_empty() and int(record["ping"][0]["host_leg"]) < 0:
 			failures.append("the record's host leg is %s with the relay answering echoes" % record["ping"][0]["host_leg"])
 		var cleaned: Dictionary = RelayScript238.clean_stats_record(JSON.parse_string(JSON.stringify(record)))
 		if cleaned.is_empty():
 			failures.append("the relay rejected the record the host built: %s" % record)
 		else:
-			_check_ping_list_1195(failures, "relay-cleaned", cleaned.get("ping"), 1)
+			_check_ping_list_1195(failures, "relay-cleaned", cleaned.get("ping"), 1, true)
 	# A joiner not sharing (sharing off, or the notice not yet seen): kept in the
 	# local log, left out of the telemetry.
 	for case: Array in [[false, true], [true, false]]:
@@ -62487,7 +62508,7 @@ func _scenario_match_end_logs_ping_stats_1195() -> Array[String]:
 	for i in 9:
 		stats.ping.append({"avg": 50 + i, "p95": 60, "max": 70, "n": i + 1, "felt": -1, "host_leg": 20, "share": true})
 	var big: Dictionary = StatsSenderScript372.build_record(stats, "classic", ["Flatlands"], "ffa", 60, [], true, 1)
-	_check_ping_list_1195(failures, "nine seats", big.get("ping"), 8)
+	_check_ping_list_1195(failures, "nine seats", big.get("ping"), 8, true)
 	if big.get("ping") is Array and (big["ping"] as Array).size() == 8:
 		var smallest: int = 1000
 		for entry: Dictionary in big["ping"]:
@@ -64904,7 +64925,8 @@ func _scenario_relay_phone_ping_summarised_in_record_1271() -> Array[String]:
 		failures.append("relay phone ping was %s, wanted %s" % [server.relay_phone_ping_stats(), want])
 	rm.match_stats().record_hit(0, 1, 30.0, 0, "pickaxe", true)
 	rm.send_telemetry(true)
-	if records.is_empty() or (records[0].get("events", {}) as Dictionary).get("relay_ping") != want:
+	var want_record: Array = [{"avg": 40, "p95": 100, "max": 100, "n": 4, "rtt_bucket": 1}] # #1376: 40 ms is bucket 1 (30-60)
+	if records.is_empty() or (records[0].get("events", {}) as Dictionary).get("relay_ping") != want_record:
 		failures.append("the record's relay_ping was %s" % [records[0].get("events") if not records.is_empty() else "no record"])
 	rm._reset_match_ping_1195()
 	if not server.relay_phone_ping_stats().is_empty():
@@ -66634,6 +66656,323 @@ func _scenario_bot_drops_only_onto_wide_ground_1309() -> Array[String]:
 	if off_ledge >= 0.0:
 		failures.append("a desperate bot dropped towards a narrow landing (it is at %s)" % player.global_position)
 	await _teardown(stage)
+	return failures
+
+## #1364: on a stage closed by a roof (both CTF halls, every Soccer pitch), the
+## Sudden Death rain starts under the roof and reaches the players; a stage with
+## no ceiling (Quarry, whose small "Roof" is only a ledge) still rains from above
+## the view. Each full overtime runs the clock out on a level score, skips the
+## tiebreaker to its fastest rain, and needs every rock's warning, landing and
+## shatter below the roof and at least one rock to hit a player standing still.
+func _scenario_sudden_death_rocks_fall_under_a_roof_1364() -> Array[String]:
+	var failures: Array[String] = []
+	for path: String in ["res://scenes/stages/Dunes.tscn", "res://scenes/stages/Cage.tscn"]:
+		var rig: Dictionary = _soccer_rig(2, path)
+		await _rain_starts_1364(rig, path.get_file(), true, failures)
+	var open: Dictionary = _mode_rig(2, "")
+	var quarry: Array[PackedScene] = [load("res://scenes/stages/Quarry.tscn")]
+	open["rm"].stage_scenes = quarry
+	await _rain_starts_1364(open, "Quarry.tscn", false, failures)
+	for case: Array in [["ctf", "res://scenes/stages/Bastion.tscn"], ["ctf", "res://scenes/stages/Stronghold.tscn"],
+			["soccer", "res://scenes/stages/Pitch.tscn"]]:
+		await _overtime_rain_1364(str(case[0]), str(case[1]), failures)
+	_scenario_completed = true
+	return failures
+
+## The bottom of `stage`'s roof, or INF when it has none.
+func _roof_bottom_1364(stage: Node) -> float:
+	var roof: Node = stage.get_node_or_null("Roof")
+	if roof == null:
+		return INF
+	return (roof as Node2D).global_position.y + float(roof.get("size").y) * 0.5
+
+## Starts `rig`'s round, then asks a fresh tiebreaker where 40 rocks would start:
+## under the roof when `roofed`, else exactly at the old height above the view.
+func _rain_starts_1364(rig: Dictionary, label: String, roofed: bool, failures: Array[String]) -> void:
+	var rm: Node = rig["rm"]
+	if not await _await_condition(func() -> bool: return rm.lobby_phase() == "playing" and rm._current_stage != null, 5000):
+		failures.append("%s: the round never started" % label)
+		await _teardown(rig["stage"])
+		return
+	await _await_ticks(2)
+	var stage: Node = rm._current_stage
+	var tb: Node = preload("res://scripts/Tiebreaker.gd").new()
+	tb.setup(rm)
+	rm.add_child(tb)
+	tb._rain_rng = RandomNumberGenerator.new()
+	tb._rain_rng.seed = 1364
+	var view: Rect2 = stage.get_view_rect()
+	var above: float = view.position.y - preload("res://scripts/Tiebreaker.gd").RAIN_TOP_MARGIN
+	var roof: float = _roof_bottom_1364(stage)
+	for i in 40:
+		var start: Vector2 = tb.rain_start(view, stage, 28.0)
+		if roofed and not start.y - 28.0 > roof:
+			failures.append("%s: a rock starts at %s, not under the roof (bottom y=%.0f)" % [label, start, roof])
+			break
+		if not roofed and not is_equal_approx(start.y, above):
+			failures.append("%s: with no ceiling a rock starts at %s, not above the view (y=%.0f)" % [label, start, above])
+			break
+	tb.queue_free()
+	await _teardown(rig["stage"])
+
+## A full overtime on a roofed stage: `kind` is "ctf" or "soccer".
+func _overtime_rain_1364(kind: String, path: String, failures: Array[String]) -> void:
+	var label: String = "%s on %s" % [kind, path.get_file()]
+	var rig: Dictionary = _ctf_rig(4, path) if kind == "ctf" else _soccer_rig(4, path)
+	var rm: Node = rig["rm"]
+	if not await _mode_started(rig):
+		failures.append("%s: the round never started" % label)
+		await _teardown(rig["stage"])
+		return
+	var mode: Node = rm.game_mode_node()
+	var stage: Node = rm._current_stage
+	var roof: float = _roof_bottom_1364(stage)
+	var spawns: Array[Vector2] = stage.get_spawn_points()
+	var players: Array[RigidBody2D] = rig["players"]
+	for i in players.size():
+		players[i].teleport_to(spawns[i % spawns.size()])
+		players[i].spawn_protected = false
+	await _await_ticks(3)
+	mode.time_left = 0.05
+	if not await _await_condition(func() -> bool: return rm.tiebreaker() != null, 3000):
+		failures.append("%s: running the clock out on a level score started no Sudden Death" % label)
+		await _teardown(rig["stage"])
+		return
+	var tb: Node = rm.tiebreaker()
+	tb.elapsed = 40.0 # the fastest rain, well short of the 60 s draw
+	var seen: Dictionary = {}
+	var hits: Dictionary = {}
+	var rocks: int = 0
+	for _tick in 1200:
+		await physics_frame
+		if rm.lobby_phase() == "round_end" or not is_instance_valid(tb):
+			break
+		for child: Node in tb.get_children():
+			if not child.has_method("state_name"):
+				continue
+			var id: int = child.get_instance_id()
+			var state: String = child.state_name()
+			hits[id] = maxi(int(hits.get(id, 0)), child.hit_count())
+			if state == seen.get(id, ""):
+				continue
+			seen[id] = state
+			if state == "warning":
+				rocks += 1
+				if not child.rock_position().y - 28.0 > roof:
+					failures.append("%s: a rock hangs at %s, above the roof's bottom (y=%.0f)" % [label, child.rock_position(), roof])
+				var landing: Vector2 = child.landing_point()
+				if not is_nan(landing.y) and not landing.y > roof:
+					failures.append("%s: a rock's warning marks %s, on the roof" % [label, landing])
+			elif state == "shattered" and not child.rock_position().y > roof:
+				failures.append("%s: a rock shattered at %s, on the roof" % [label, child.rock_position()])
+	var total: int = 0
+	for id: int in hits:
+		total += int(hits[id])
+	if rocks == 0:
+		failures.append("%s: no rock fell in the overtime" % label)
+	elif total == 0:
+		failures.append("%s: %d rocks fell and none hit a player standing still" % [label, rocks])
+	await _teardown(rig["stage"])
+
+## #1365: a CTF or Soccer match level at the clock goes to an overtime the
+## objective can still win: the flags stay in play and the next capture wins, the
+## ball is kicked off from the centre and the next goal wins. Neither overtime
+## ends in the 60 s draw that used to restart the match at 0-0. (A wipe-out still
+## wins: `ctf_level_at_time_goes_to_sudden_death`, `soccer_level_at_time_...`.)
+func _scenario_overtime_objective_or_wipe_out_wins_1365() -> Array[String]:
+	var failures: Array[String] = []
+	await _ctf_overtime_1365(failures)
+	await _soccer_overtime_1365(failures)
+	_scenario_completed = true
+	return failures
+
+## CTF: past the old backstop, then a real touch and a real capture, through the
+## per-tick checks, win the match.
+func _ctf_overtime_1365(failures: Array[String]) -> void:
+	var rig: Dictionary = _ctf_rig(4)
+	var rm: Node = rig["rm"]
+	var players: Array[RigidBody2D] = rig["players"]
+	var mode: Node = await _ctf_start(rig, failures)
+	if mode == null:
+		return
+	mode.time_left = 0.05
+	if not await _await_condition(func() -> bool: return mode.overtime and rm.tiebreaker() != null, 3000):
+		failures.append("ctf: a level score at the clock started no overtime")
+	elif await _overtime_outlasts_the_backstop_1365(rm, mode, "ctf", failures):
+		if int(mode.state[0]) != mode.HOME or int(mode.state[1]) != mode.HOME:
+			failures.append("ctf: the flags were not both home in overtime")
+		players[0].teleport_to(mode.home_position(1))
+		if not await _await_condition(func() -> bool: return int(mode.carrier[1]) == 0, 2000):
+			failures.append("ctf: touching the enemy flag in overtime did not pick it up")
+		else:
+			var captured: Array[int] = []
+			mode.flag_captured.connect(func(team: int, _slot: int) -> void: captured.append(team))
+			players[0].teleport_to(mode.base_rect(0).get_center())
+			if not await _await_condition(func() -> bool: return rm.team_score(0) == 1, 3000):
+				failures.append("ctf: a capture in overtime did not win the match (phase %s)" % rm.lobby_phase())
+			elif captured != [0]:
+				failures.append("ctf: the match was won without Red's capture (captures %s)" % [captured])
+	await _teardown(rig["stage"])
+
+## Soccer: a centre kick-off, past the old backstop, then the ball into Blue's
+## goal is Red's winning goal.
+func _soccer_overtime_1365(failures: Array[String]) -> void:
+	var rig: Dictionary = _soccer_rig(4)
+	var rm: Node = rig["rm"]
+	if not await _mode_started(rig):
+		failures.append("soccer: the round never started")
+		await _teardown(rig["stage"])
+		return
+	var mode: Node = rm.game_mode_node()
+	mode.time_left = 0.1
+	if not await _await_condition(func() -> bool: return mode.overtime and rm.tiebreaker() != null, 3000):
+		failures.append("soccer: a level score at the clock started no overtime")
+	elif mode.ball == null or not is_instance_valid(mode.ball):
+		failures.append("soccer: the ball was taken off for overtime")
+	else:
+		if mode.ball.global_position.distance_to(mode._ball_spawn()) > 40.0:
+			failures.append("soccer: overtime did not kick off from the centre (ball at %s)" % mode.ball.global_position)
+		if await _overtime_outlasts_the_backstop_1365(rm, mode, "soccer", failures):
+			var ball: RigidBody2D = mode.ball
+			ball.linear_velocity = Vector2.ZERO
+			ball.global_position = mode._goal_rect(1).get_center()
+			if not await _await_condition(func() -> bool: return rm.team_score(0) == 1, 3000):
+				failures.append("soccer: a goal in overtime did not win the match (phase %s)" % rm.lobby_phase())
+	await _teardown(rig["stage"])
+
+## Runs an overtime past the old 60 s draw: it must still be on, nobody scored.
+## False when it is over (the old draw ended the round and freed the mode).
+func _overtime_outlasts_the_backstop_1365(rm: Node, mode: Node, label: String, failures: Array[String]) -> bool:
+	var tb: Node = rm.tiebreaker()
+	tb.elapsed = preload("res://scripts/Tiebreaker.gd").OVERTIME_BACKSTOP_SEC - 0.2
+	await _await_ticks(30)
+	if not is_instance_valid(mode) or not is_instance_valid(tb) or bool(tb.drawn) or rm.tiebreaker() != tb:
+		failures.append("%s: the overtime ended in a draw at the 60 s backstop, which restarts the match" % label)
+		return false
+	if rm.lobby_phase() == "round_end" or not mode.overtime:
+		failures.append("%s: the match did not play on past 60 s of overtime (phase %s)" % [label, rm.lobby_phase()])
+		return false
+	if int(mode.scores[0]) != 0 or int(mode.scores[1]) != 0:
+		failures.append("%s: the score moved past the backstop (%s)" % [label, mode.scores])
+	return true
+
+## Issue #1376: the coarse RTT bucket on ping records. Fixed edges (30, 60, 100,
+## 150, 250 ms; each bucket includes its lower edge), derived from `avg`, left
+## out when `avg` is not measured; the Online `ping` and `events.relay_ping`
+## entries carry it, and nothing location-like or identifying is in the record.
+func _scenario_rtt_bucket_edges_and_record_shape_1376() -> Array[String]:
+	var failures: Array[String] = []
+	var cases: Array = [[0, 0], [29, 0], [30, 1], [59, 1], [60, 2], [99, 2], [100, 3], [149, 3], [150, 4], [249, 4], [250, 5], [251, 5], [60000, 5], [-1, -1], [-50, -1]]
+	for pair: Array in cases:
+		var got: int = StatsSenderScript372.rtt_bucket(int(pair[0]))
+		if got != int(pair[1]):
+			failures.append("rtt_bucket(%d) = %d, wanted %d" % [pair[0], got, pair[1]])
+	if RelayScript238.STATS_RTT_BUCKET_COUNT != StatsSenderScript372.RTT_BUCKET_EDGES_MSEC.size() + 1:
+		failures.append("the relay accepts %d buckets but the host's edges make %d" % [RelayScript238.STATS_RTT_BUCKET_COUNT, StatsSenderScript372.RTT_BUCKET_EDGES_MSEC.size() + 1])
+	var stats: RefCounted = _events_stats_1271()
+	stats.ping = [
+		{"avg": 20, "p95": 30, "max": 40, "n": 9, "felt": 90, "host_leg": 10, "share": true},
+		{"avg": 120, "p95": 200, "max": 300, "n": 8, "felt": -1, "host_leg": 10, "share": true},
+		{"avg": 400, "p95": 500, "max": 600, "n": 7, "felt": -1, "host_leg": 10, "share": true},
+		{"avg": -1, "p95": -1, "max": -1, "n": 0, "felt": -1, "host_leg": -1, "share": true},
+		{"avg": 20, "p95": 30, "max": 40, "n": 9, "felt": 90, "host_leg": 10, "share": false},
+	]
+	stats.relay_ping = [{"avg": 75, "p95": 100, "max": 110, "n": 4}, {"avg": -1, "p95": -1, "max": -1, "n": 0}]
+	var record: Dictionary = StatsSenderScript372.build_record(stats, "classic", ["Flatlands"], "ffa", 60, [0])
+	var ping: Array = record.get("ping", [])
+	var buckets: Array = []
+	for entry: Dictionary in ping:
+		buckets.append(entry.get("rtt_bucket", "none"))
+	if buckets != [0, 3, 5, "none"]:
+		failures.append("ping entries' buckets were %s (an unshared seat must be left out, an unmeasured avg gets none), wanted [0, 3, 5, none]" % [buckets])
+	var want_keys: Array = ["avg", "felt", "host_leg", "max", "n", "p95", "rtt_bucket"]
+	for entry: Dictionary in ping:
+		var keys: Array = entry.keys()
+		keys.sort()
+		if entry.has("rtt_bucket") and keys != want_keys:
+			failures.append("ping entry fields %s, wanted exactly %s" % [keys, want_keys])
+		if not entry.has("rtt_bucket") and keys != want_keys.slice(0, 6):
+			failures.append("unbucketed ping entry fields %s" % [keys])
+	var relay_ping: Array = (record.get("events", {}) as Dictionary).get("relay_ping", [])
+	if relay_ping.size() != 2 or relay_ping[0].get("rtt_bucket") != 2 or relay_ping[1].has("rtt_bucket") or relay_ping[0].keys().size() != 5:
+		failures.append("relay_ping entries were %s, wanted the 75 ms one in bucket 2 (5 fields) and the unmeasured one without" % [relay_ping])
+	# No place, no person: only the known keys, anywhere in the serialised record.
+	var text: String = JSON.stringify(record).to_lower()
+	for word: String in ["region", "country", "location", "geo", "ip\"", "city", "state\"", "edge"]:
+		if text.contains(word):
+			failures.append("the record mentions '%s': %s" % [word, text])
+	# The local balance log (never sent) keeps its old shape: no bucket.
+	for entry: Dictionary in MatchStatsScript.ping_entries(stats.ping, false, 0):
+		if entry.has("rtt_bucket"):
+			failures.append("MatchStats.ping_entries (the balance log) gained rtt_bucket")
+	_scenario_completed = true
+	return failures
+
+## Issue #1376: the relay stores `rtt_bucket` (0..5, whole) on both kinds of ping
+## entry, still accepts entries without one (an older host), rejects a bad one
+## (the whole `ping`, or `events` alone for relay_ping) and keeps no location field.
+func _scenario_relay_validates_rtt_bucket_1376() -> Array[String]:
+	var failures: Array[String] = []
+	var entry: Dictionary = {"avg": 70, "p95": 90, "max": 95, "n": 4, "felt": 100, "host_leg": 12, "rtt_bucket": 2}
+	var record: Dictionary = _telemetry_relay_record_372()
+	record["ping"] = [entry.duplicate()]
+	var cleaned: Dictionary = RelayScript238.clean_stats_record(JSON.parse_string(JSON.stringify(record)))
+	if cleaned.get("ping") != [entry]:
+		failures.append("a valid bucketed ping entry came back as %s" % [cleaned.get("ping")])
+	for top: int in [0, 5]:
+		record["ping"] = [entry.duplicate()]
+		record["ping"][0]["rtt_bucket"] = top
+		if (RelayScript238.clean_stats_record(record).get("ping", [{}])[0] as Dictionary).get("rtt_bucket", -1) != top:
+			failures.append("bucket %d was not kept" % top)
+	var old: Dictionary = entry.duplicate()
+	old.erase("rtt_bucket")
+	record["ping"] = [old]
+	cleaned = RelayScript238.clean_stats_record(record)
+	if cleaned.get("ping") != [old]:
+		failures.append("an entry without a bucket (older host) was changed: %s" % [cleaned.get("ping")])
+	for bad: Variant in [-1, 6, 100, 2.5, "2", null, true, [2], {"b": 2}]:
+		record["ping"] = [entry.duplicate()]
+		record["ping"][0]["rtt_bucket"] = bad
+		if not RelayScript238.clean_stats_record(record).is_empty():
+			failures.append("ping with rtt_bucket %s was accepted" % [bad])
+	# Extra keys, including anything location-like, are dropped, not stored.
+	var noisy: Dictionary = entry.duplicate()
+	for key: String in ["region", "country", "location", "fly_region", "ip"]:
+		noisy[key] = "x"
+	record["ping"] = [noisy]
+	cleaned = RelayScript238.clean_stats_record(record)
+	if cleaned.get("ping") != [entry]:
+		failures.append("unknown keys survived in a ping entry: %s" % [cleaned.get("ping")])
+	# events.relay_ping: the same field, a bad one drops `events` alone.
+	var phone: Dictionary = {"avg": 40, "p95": 100, "max": 100, "n": 4, "rtt_bucket": 1}
+	record = _telemetry_relay_record_372()
+	record["events"] = {"relay_ping": [phone.duplicate()]}
+	cleaned = RelayScript238.clean_stats_record(record)
+	if (cleaned.get("events", {}) as Dictionary).get("relay_ping") != [phone]:
+		failures.append("a bucketed relay_ping entry came back as %s" % [cleaned.get("events")])
+	var plain: Dictionary = RelayScript238.clean_stats_record(_telemetry_relay_record_372())
+	for bad: Variant in [-1, 6, 1.5, "1"]:
+		record = _telemetry_relay_record_372()
+		record["events"] = {"relay_ping": [phone.duplicate()]}
+		record["events"]["relay_ping"][0]["rtt_bucket"] = bad
+		if RelayScript238.clean_stats_record(record) != plain:
+			failures.append("relay_ping with rtt_bucket %s did not drop events alone" % [bad])
+	# The relay stores it on disk (no IP anywhere in the line).
+	var relay: Node = RelayScript238.new()
+	root.add_child(relay)
+	var path: String = OS.get_temp_dir().path_join("pf_1376_stats_%d.jsonl" % OS.get_process_id())
+	DirAccess.remove_absolute(path)
+	relay.stats_path = path
+	record = _telemetry_relay_record_372()
+	record["ping"] = [entry.duplicate()]
+	var stored: Dictionary = relay.handle_stats("203.0.113.76", {"t": "stats", "record": record})
+	var line: String = FileAccess.get_file_as_string(path)
+	if stored.get("status") != 200 or not line.contains("\"rtt_bucket\":2") or line.contains("203.0.113.76"):
+		failures.append("the stored line was wrong (status %s): %s" % [stored.get("status"), line])
+	DirAccess.remove_absolute(path)
+	relay.queue_free()
+	await physics_frame
+	_scenario_completed = true
 	return failures
 
 ## #1368: where the ball is wrong, or "": its centre inside terrain, or past a

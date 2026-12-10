@@ -7,7 +7,8 @@ extends Node
 ## Death!"), faster every `RAIN_RAMP_STEP_SEC`; a rock is a one-hit KO like any
 ## damaging hit, and a hit on a shield or open canopy face is a block (#569).
 ## At `OVERTIME_BACKSTOP_SEC` a round somehow still tied ends as a draw: nobody
-## scores and the announcer says "Draw!".
+## scores and the announcer says "Draw!" -- except a Capture the Flag or Soccer
+## overtime, which has no draw (#1365, `overtime_never_draws`).
 ##
 ## `RoundManager` starts one when a round ends level in any mode (the last
 ## players or teams going down on the same tick, `_start_tiebreaker`), and
@@ -34,6 +35,23 @@ const OVERTIME_BACKSTOP_SEC: float = 60.0
 ## Rocks start this far above the stage's view and this far in from its sides.
 const RAIN_TOP_MARGIN: float = 40.0
 const RAIN_SIDE_MARGIN: float = 80.0
+## A ceiling (#1364): one body that is the first solid thing under the top of
+## the view across this many columns of the middle `CEILING_SPAN` of the rain
+## band, with every spawn point under it. The CTF halls and the Soccer pitches
+## are closed by such a roof. Under one, rain starts just below it instead.
+const CEILING_SAMPLES: int = 9
+const CEILING_SPAN: float = 0.8
+## How far below the top of the ceiling a column is searched, in `CEILING_STEP`
+## steps, for room for a rock; a column with none (a wall) picks another x, up
+## to `CEILING_TRIES` times.
+const CEILING_MAX_DEPTH: float = 320.0
+const CEILING_STEP: float = 4.0
+const CEILING_TRIES: int = 6
+## Gap between a ceiling and a rock hanging under it.
+const CEILING_GAP: float = 4.0
+## Mirrors `Player.LAYER_WORLD` (terrain and players), as `FallingRock` does.
+const _WORLD_LAYER: int = 1
+const _PLAYERS_GROUP: StringName = &"players"
 
 ## An announcer line (#370); the Announcer listens for it.
 signal callout(sound: StringName)
@@ -55,6 +73,9 @@ var _rocks: Array = []
 var _rain_timer: float = 0.0
 var _rain_rng: RandomNumberGenerator
 var _slots: Array[int] = []
+## The stage the ceiling was found for, and the ceiling's RID (empty: none).
+var _ceiling_stage_id: int = 0
+var _ceiling: RID = RID()
 ## slot -> the Callable connected to that player's `eliminated`.
 var _handlers: Dictionary = {}
 
@@ -101,7 +122,7 @@ func _physics_process(delta: float) -> void:
 	if _one_hit == null or drawn:
 		return
 	elapsed += delta
-	if elapsed >= OVERTIME_BACKSTOP_SEC:
+	if elapsed >= OVERTIME_BACKSTOP_SEC and _backstop_applies():
 		_end_in_draw()
 	elif elapsed >= RAIN_START_SEC:
 		_tick_rain(delta)
@@ -141,20 +162,114 @@ func _drop_rock() -> void:
 	var stage: Variant = round_manager.get("_current_stage")
 	if stage != null and is_instance_valid(stage) and (stage as Object).has_method("get_view_rect"):
 		view = stage.get_view_rect()
-	var margin: float = minf(RAIN_SIDE_MARGIN, view.size.x * 0.25)
-	var x: float = _rain_rng.randf_range(view.position.x + margin, view.end.x - margin)
+	else:
+		stage = null
 	var rock: Node2D = FallingRockScene.instantiate()
 	rock.set("auto_drop", false)
 	rock.set("one_shot", true)
 	NetSyncScript.mark_prop(rock, NetSyncScript.PROP_ROCK) # drawn on Online clients too (#976)
 	add_child(rock)
-	rock.global_position = Vector2(x, view.position.y - RAIN_TOP_MARGIN)
+	rock.global_position = rain_start(view, stage, float(rock.get("rock_radius")))
 	if rock.drop_now():
 		rocks_dropped += 1
 		live_rock_count()
 		_rocks.append(rock)
 	else:
 		rock.queue_free()
+
+## Where the next rock starts: a random column across `view`, above the top of
+## the view, or, on a stage closed by a ceiling, just under the ceiling so the
+## rock can reach the players (#1364).
+func rain_start(view: Rect2, stage: Variant, radius: float) -> Vector2:
+	var margin: float = minf(RAIN_SIDE_MARGIN, view.size.x * 0.25)
+	var left: float = view.position.x + margin
+	var right: float = view.end.x - margin
+	var top: float = view.position.y - RAIN_TOP_MARGIN
+	var x: float = _rain_rng.randf_range(left, right)
+	if stage == null or not _find_ceiling(view, stage, left, right, top).is_valid():
+		return Vector2(x, top)
+	for attempt in CEILING_TRIES:
+		if attempt > 0:
+			x = _rain_rng.randf_range(left, right)
+		var under: float = _room_under_ceiling(x, top, view.end.y, radius)
+		if not is_nan(under):
+			return Vector2(x, under)
+	return Vector2(x, top)
+
+## The RID of the ceiling closing `stage`, or an empty RID. Found once per stage:
+## a ceiling is fixed terrain.
+func _find_ceiling(view: Rect2, stage: Variant, left: float, right: float, top: float) -> RID:
+	var id: int = (stage as Object).get_instance_id()
+	if id == _ceiling_stage_id:
+		return _ceiling
+	_ceiling_stage_id = id
+	_ceiling = RID()
+	var spawns: Array[Vector2] = []
+	if (stage as Object).has_method("get_spawn_points"):
+		spawns = stage.get_spawn_points()
+	if spawns.is_empty():
+		return _ceiling
+	var found := RID()
+	var inset: float = (right - left) * (1.0 - CEILING_SPAN) * 0.5
+	for i in CEILING_SAMPLES:
+		var x: float = lerpf(left + inset, right - inset, float(i) / float(CEILING_SAMPLES - 1))
+		var hit: Dictionary = _first_solid(Vector2(x, top), Vector2(x, view.end.y))
+		if hit.is_empty() or (found.is_valid() and hit["rid"] != found):
+			return _ceiling
+		found = hit["rid"]
+	# Every spawn lies under it: looking down from the top of the view at a spawn,
+	# the ceiling is the first thing in the way (a crossbar under it may be too).
+	for spawn: Vector2 in spawns:
+		var hit: Dictionary = _first_solid(Vector2(spawn.x, top), spawn)
+		if hit.is_empty() or hit["rid"] != found:
+			return _ceiling
+	_ceiling = found
+	return _ceiling
+
+## The highest centre, under the first solid thing in column `x`, where a rock
+## of `radius` overlaps no terrain (plus `CEILING_GAP`); NAN when the column has
+## no such room within `CEILING_MAX_DEPTH` (a wall).
+func _room_under_ceiling(x: float, top: float, bottom: float, radius: float) -> float:
+	var hit: Dictionary = _first_solid(Vector2(x, top), Vector2(x, bottom))
+	if hit.is_empty():
+		return NAN
+	var space: PhysicsDirectSpaceState2D = get_viewport().get_world_2d().direct_space_state
+	var circle := CircleShape2D.new()
+	circle.radius = radius + CEILING_GAP
+	var query := PhysicsShapeQueryParameters2D.new()
+	query.shape = circle
+	query.collision_mask = _WORLD_LAYER
+	var y: float = float(hit["position"].y)
+	var deepest: float = y + CEILING_MAX_DEPTH
+	while y <= deepest:
+		query.transform = Transform2D(0.0, Vector2(x, y))
+		if not _touches_terrain(space.intersect_shape(query, 8)):
+			return y
+		y += CEILING_STEP
+	return NAN
+
+func _touches_terrain(hits: Array[Dictionary]) -> bool:
+	for hit: Dictionary in hits:
+		var body: Object = hit.get("collider")
+		if body != null and not (body is Node and (body as Node).is_in_group(_PLAYERS_GROUP)):
+			return true
+	return false
+
+## The first terrain a ray from `from` to `to` meets, stepping past players (they
+## share terrain's layer), as `FallingRock._find_landing` does. Empty: none.
+func _first_solid(from: Vector2, to: Vector2) -> Dictionary:
+	var space: PhysicsDirectSpaceState2D = get_viewport().get_world_2d().direct_space_state
+	var exclude: Array[RID] = []
+	for _attempt in 8:
+		var hit: Dictionary = space.intersect_ray(PhysicsRayQueryParameters2D.create(from, to, _WORLD_LAYER, exclude))
+		if hit.is_empty():
+			return {}
+		var body: Object = hit.get("collider")
+		if body is Node and (body as Node).is_in_group(_PLAYERS_GROUP):
+			exclude.append(hit["rid"])
+			continue
+		return hit
+	return {}
 
 ## Stops the rain and clears every rock still out (round end, a draw).
 func _stop_rain() -> void:
@@ -169,6 +284,15 @@ func _stop_rain() -> void:
 	rocks_dropped = 0
 
 # --- The backstop --------------------------------------------------------------
+
+## Whether the 60 s draw applies. Capture the Flag and Soccer overtimes have none
+## (#1365): their whole match is the round, so a draw would restart it at 0-0.
+## They go on until the objective or a wipe-out decides them, under the rain.
+func _backstop_applies() -> bool:
+	var mode: Variant = round_manager.get("_game_mode_node")
+	if mode != null and is_instance_valid(mode) and (mode as Object).has_method("overtime_never_draws"):
+		return not bool(mode.overtime_never_draws())
+	return true
 
 ## Still tied at the backstop: everyone standing leaves the round without being
 ## eliminated (no KO is counted), so the round ends with nobody to score.
