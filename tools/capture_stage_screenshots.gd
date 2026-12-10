@@ -6,7 +6,7 @@ extends SceneTree
 ## indices labelled and pickup spots drawn as yellow rings. Not part of the
 ## suite -- headless Godot does not render, so run it windowed, by hand:
 ##
-##   godot --path . -s tools/capture_stage_screenshots.gd -- --out=/abs/dir [--stages=Flatlands,Bowl] [--rise]
+##   godot --path . -s tools/capture_stage_screenshots.gd -- --out=/abs/dir [--stages=Flatlands,Bowl] [--rise] [--night] [--dusk]
 ##
 ## Writes <out>/<Stage>.png per stage and quits. A body that died or slid off
 ## its spawn in those 90 ticks shows up as missing or out of place.
@@ -16,12 +16,18 @@ var _out: String = ""
 ## --rise (#687): start the floor lava rising (no grace) with its surface lifted to
 ## a third of the way up the view, so the lava art is in the picture.
 var _rise: bool = false
+var _night: bool = false
+var _dusk: bool = false
+## --night (#1366): each stage as its night variant (`Stage.night`).
+## --dusk (#1367): each stage in the Dusk mood (as if at its rotation slot).
 ## Default: the rotation, in STAGE_PATHS order.
 var _stages: PackedStringArray = ["Flatlands","Pillars","Ferry","Highrise","Erosion","Islands","Furnace","Gauntlet","Cascade","Slant","Bowl","Springboard","Gale","Carousel","Rockfall","Sinkhole","Bulwark","Pistons","Overpass","Ziggurat"]
 func _initialize() -> void:
 	for arg: String in OS.get_cmdline_user_args():
 		if arg.begins_with("--out="): _out = arg.trim_prefix("--out=")
 		elif arg == "--rise": _rise = true
+		elif arg == "--night": _night = true
+		elif arg == "--dusk": _dusk = true
 		elif arg.begins_with("--stages="): _stages = arg.trim_prefix("--stages=").split(",")
 	DirAccess.make_dir_recursive_absolute(_out)
 	_run()
@@ -34,6 +40,10 @@ func _run() -> void:
 		var holder := Node2D.new()
 		get_root().add_child(holder)
 		var inst: Node2D = (load("res://scenes/stages/%s.tscn" % n) as PackedScene).instantiate()
+		inst.set("night", _night)
+		if _dusk:
+			var palette: GDScript = preload("res://scripts/Palette.gd")
+			inst.set("stage_index", palette.MOODS.find(palette.DUSK))
 		holder.add_child(inst)
 		var view: Rect2 = inst.get_view_rect()
 		cam.zoom = Vector2.ONE * inst.zoom_for_view(view.size)

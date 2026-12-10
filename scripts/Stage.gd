@@ -8,6 +8,7 @@ const StageBackgroundType := preload("res://scripts/StageBackground.gd")
 const PaletteScript := preload("res://scripts/Palette.gd")
 const NightLightingType := preload("res://scripts/NightLighting.gd")
 const TeamBadgeScript := preload("res://scripts/TeamBadge.gd")
+const PlatformRimScript := preload("res://scripts/PlatformRim.gd")
 ## Soccer goals and Capture the Flag bases carry their team's letter (#752).
 const ZONE_BADGE_PX: float = 56.0
 
@@ -135,15 +136,20 @@ func _mark_team_zones() -> void:
 ## a plain StaticBody2D (no script, so breakables, ledges and pads keep their
 ## own colours) take the mood's platform colour, and so does every part with a
 ## `set_platform_color()` -- `scenes/parts/Platform.tscn`, the plain platform
-## most stages are built from, among them.
+## most stages are built from, among them. A mood with a `platform_rim` (Night,
+## #1366; Dusk, #1367) also outlines each of them in it.
 func _tint_bodies(node: Node) -> void:
 	for child in node.get_children():
 		if child.has_method("set_platform_color"):
 			child.set_platform_color(mood["platform"])
+			if mood.has("platform_rim") and child.has_method("set_platform_rim"):
+				child.set_platform_rim(mood["platform_rim"])
 		if child.has_method("set_hazard_color"):
 			child.set_hazard_color(mood["kill"])
 		if child is Polygon2D and node.get_class() == "StaticBody2D" and node.get_script() == null:
 			(child as Polygon2D).color = mood["platform"]
+			if mood.has("platform_rim"):
+				PlatformRimScript.outline(child as Polygon2D, mood["platform_rim"])
 		_tint_bodies(child)
 
 ## The camera zoom that fits `view` inside the default view: 1 for a normal
