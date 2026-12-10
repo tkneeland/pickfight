@@ -67,7 +67,7 @@ func _notification(what: int) -> void:
 func set_platform_color(value: Color) -> void:
 	color = value
 
-## Outlines the platform in `rim` (the Night mood's moonlit rim, #1366), as
+## Outlines the platform in `rim` (a dark mood's rim: Night #1366, Dusk #1367), as
 ## `Stage._tint_bodies` hands it to every part that has this method.
 func set_platform_rim(rim: Color) -> void:
 	PlatformRimScript.outline(_visual, rim)

@@ -1408,6 +1408,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"overtime_objective_or_wipe_out_wins_1365",
 	"rtt_bucket_edges_and_record_shape_1376",
 	"relay_validates_rtt_bucket_1376",
+	"every_mood_platform_edge_stands_out_1367",
 ]
 const ANGLE_TOLERANCE: float = 0.01
 const ROTATION_TOLERANCE: float = 0.001
@@ -4652,6 +4653,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return _scenario_rtt_bucket_edges_and_record_shape_1376()
 		"relay_validates_rtt_bucket_1376":
 			return await _scenario_relay_validates_rtt_bucket_1376()
+		"every_mood_platform_edge_stands_out_1367":
+			return await _scenario_every_mood_platform_edge_stands_out_1367()
 		_:
 			return ["unknown scenario '%s'" % name]
 ## AC-1: for a spread of input vectors, the weapon's world angle equals the
@@ -67039,7 +67042,7 @@ func _wcag_luminance_1366(c: Color) -> float:
 ## traces its platform's outline.
 func _rims_1366(stage: Node, rim: Color, failures: Array[String], label: String) -> int:
 	var count: int = 0
-	for line: Node in stage.find_children("NightRim", "Line2D", true, false):
+	for line: Node in stage.find_children(preload("res://scripts/PlatformRim.gd").NODE_NAME, "Line2D", true, false):
 		count += 1
 		var visual: Polygon2D = line.get_parent() as Polygon2D
 		if (line as Line2D).default_color != rim:
@@ -67047,3 +67050,61 @@ func _rims_1366(stage: Node, rim: Color, failures: Array[String], label: String)
 		if visual == null or (line as Line2D).points != visual.polygon or not (line as Line2D).closed:
 			failures.append("%s: a rim does not trace its platform's outline" % label)
 	return count
+
+## #1367, extending #1366's check to every mood in the rotation: a platform's
+## edge -- its rim where the mood has one, else its fill -- stands out at least
+## 3:1 from every background colour it can sit in front of. Daylight and Paper
+## pass on their dark fill; Dusk's fill is about 1.2:1 with the top of its sky,
+## so it carries a rim. Player ink stays readable on the rim. A Dusk stage draws
+## the rim on its platforms and a Daylight one none, and the Online joiner's
+## Dusk stage has it too.
+func _scenario_every_mood_platform_edge_stands_out_1367() -> Array[String]:
+	var failures: Array[String] = []
+	var palette: GDScript = preload("res://scripts/Palette.gd")
+	for mood: Dictionary in palette.MOODS:
+		var edge: Color = mood.get("platform_rim", mood["platform"])
+		var worst: float = INF
+		for key: String in ["sky_top", "sky_bottom", "far", "mid", "dress_far", "dress_mid"]:
+			var ratio: float = _contrast_1366(edge, mood[key])
+			worst = minf(worst, ratio)
+			if ratio < 3.0:
+				failures.append("%s: the platform edge is %.2f:1 against %s, under 3:1" % [mood["name"], ratio, key])
+		print("      %s: platform %s, worst %.2f:1" % [mood["name"], "rim" if mood.has("platform_rim") else "fill", worst])
+		if mood.has("platform_rim"):
+			if _contrast_1366(mood["ink"], edge) < 3.0:
+				failures.append("%s: player ink is under 3:1 against the rim" % mood["name"])
+			if _contrast_1366(edge, mood["platform"]) < 3.0:
+				failures.append("%s: the rim is under 3:1 against the platform's own fill" % mood["name"])
+	var dusk_index: int = palette.MOODS.find(palette.DUSK)
+	var rim: Color = palette.DUSK.get("platform_rim", palette.DUSK["platform"])
+	for scene: String in ["Bowl", "Cage"]:
+		var dusk_stage: Node2D = (load("res://scenes/stages/%s.tscn" % scene) as PackedScene).instantiate() as Node2D
+		dusk_stage.set("stage_index", dusk_index)
+		get_root().add_child(dusk_stage)
+		var day_stage: Node2D = (load("res://scenes/stages/%s.tscn" % scene) as PackedScene).instantiate() as Node2D
+		day_stage.set("stage_index", palette.MOODS.find(palette.DAYLIGHT))
+		get_root().add_child(day_stage)
+		await process_frame
+		if _rims_1366(dusk_stage, rim, failures, "%s at Dusk" % scene) == 0:
+			failures.append("%s at Dusk has no platform rims" % scene)
+		var day_rims: int = day_stage.find_children(preload("res://scripts/PlatformRim.gd").NODE_NAME, "Line2D", true, false).size()
+		if day_rims != 0:
+			failures.append("%s by Daylight has %d platform rims" % [scene, day_rims])
+		dusk_stage.free()
+		day_stage.free()
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var client: Node = await _fx_client_976(rig)
+	var found: bool = false
+	for stage_id in 12:
+		client.apply_snapshot(_rc_codec_241(_rc_world_241(stage_id, 1)))
+		client._render()
+		if client._stage != null and (client._stage.get("mood") as Dictionary).get("name", "") == "dusk":
+			found = true
+			if _rims_1366(client._stage, rim, failures, "the joiner's Dusk stage") == 0:
+				failures.append("the joiner's Dusk stage has no platform rims")
+			break
+	if not found:
+		failures.append("no stage in the first 12 ids built at Dusk on the joiner")
+	await _rc_close_241(rig)
+	_scenario_completed = true
+	return failures
