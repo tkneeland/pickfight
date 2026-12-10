@@ -154,6 +154,12 @@ const STATS_PING_FIELDS: PackedStringArray = ["avg", "p95", "max", "n", "felt", 
 ## Keep equal to MatchStats.PING_MAX_MSEC (the relay runs as its own server, so it
 ## cannot preload the game's scripts).
 const STATS_MAX_PING_MSEC: int = 60000
+## Issue #1376: an optional `rtt_bucket` on every ping entry: a whole number
+## 0..STATS_RTT_BUCKET_COUNT-1 (a coarse band of the average round trip: under 30,
+## 30-60, 60-100, 100-150, 150-250, 250+ ms). Keep equal to the length of
+## StatsSender.RTT_BUCKET_EDGES_MSEC plus one. It is a connection-speed band,
+## never a place: no region or location field is accepted or stored.
+const STATS_RTT_BUCKET_COUNT: int = 6
 ## Issue #1271: an optional `events` object (live bug detection): `ctf` and
 ## `joins` counters (these keys, each 0..STATS_MAX_EVENT_COUNT) and `relay_ping`
 ## (at most STATS_MAX_PING_ENTRIES of avg/p95/max/n). Keep the key lists equal to
@@ -537,7 +543,7 @@ static func clean_stats_events(raw: Variant) -> Dictionary:
 	return out
 
 ## The one validator for a list of ping entries (the match's `ping`, #1195, and
-## `events.relay_ping`, #1271): an Array of at most STATS_MAX_PING_ENTRIES
+## `events.relay_ping`, #1271; each entry may also carry `rtt_bucket`, #1376): an Array of at most STATS_MAX_PING_ENTRIES
 ## Dictionaries, each `fields` a number in -1..`msec_top` (`n_top` > 0 gives the
 ## field "n" that top instead). `whole_only` refuses fractions and non-numbers
 ## other than int/float. Returns the rebuilt Array, or null when anything is off.
@@ -556,6 +562,11 @@ static func _clean_ping_entries(list: Variant, fields: PackedStringArray, msec_t
 			if not numeric or float(value) < -1.0 or float(value) > top:
 				return null
 			clean_entry[field] = int(value)
+		if (entry as Dictionary).has("rtt_bucket"):
+			var bucket: Variant = (entry as Dictionary)["rtt_bucket"]
+			if not _is_whole_number(bucket) or float(bucket) < 0.0 or float(bucket) >= STATS_RTT_BUCKET_COUNT:
+				return null
+			clean_entry["rtt_bucket"] = int(bucket)
 		entries.append(clean_entry)
 	return entries
 
