@@ -60,10 +60,12 @@ var capture_pause_sec: float = 1.5
 
 ## The match clock (#1013): when it runs out the team with more captures wins;
 ## level scores play the shared Sudden Death tiebreaker, as Stock's time limit does.
+## In that overtime the flags stay in play and the first capture wins; KOs are
+## final, so wiping out the other team wins too; there is no 60 s draw (#1365).
 const TIME_LIMIT_SEC: float = 360.0
 ## Seconds left on the clock; also the seam a scenario drives.
 var time_left: float = TIME_LIMIT_SEC
-## True once a level score at the clock went to Sudden Death: no more clock, flags or respawns.
+## True once a level score at the clock went to Sudden Death: no more clock or respawns; the flags stay live (#1365).
 var overtime: bool = false
 
 var round_manager: Node
@@ -258,11 +260,11 @@ func _stage() -> Node:
 func _on_eliminated(slot: int) -> void:
 	if not _active or _finished:
 		return
-	if overtime:
-		return # a one-hit overtime: whoever goes down stays down
 	var held: int = carried_flag_of(slot)
 	if held != -1:
 		drop_flag(held)
+	if overtime:
+		return # a one-hit overtime: whoever goes down stays down
 	_respawner.queue(slot)
 
 func _physics_process(delta: float) -> void:
@@ -292,13 +294,14 @@ func _physics_process(delta: float) -> void:
 		_lockout[slot] = float(_lockout[slot]) - delta
 		if float(_lockout[slot]) <= 0.0:
 			_lockout.erase(slot)
-	if overtime:
-		return
-	time_left = maxf(time_left - delta, 0.0)
-	_update_hud()
-	if time_left <= 0.0:
-		_timeout()
-		return
+	# In overtime (#1365) the clock is gone but the flags stay in play: the next
+	# capture wins, as does wiping out the other team.
+	if not overtime:
+		time_left = maxf(time_left - delta, 0.0)
+		_update_hud()
+		if time_left <= 0.0:
+			_timeout()
+			return
 	_check_carrier_hits()
 	_check_touches()
 	_check_captures()
@@ -322,6 +325,7 @@ func _timeout() -> void:
 
 ## The tiebreaker started among `slots` (here from the clock, or a double-KO
 ## replay run by `RoundManager`): everyone is back, flags home, no respawns.
+## The flags stay in play (#1365): the first capture wins the match.
 func begin_tiebreak(slots: Array[int]) -> void:
 	overtime = true
 	for team: int in [0, 1]:
@@ -468,8 +472,8 @@ func capture(team: int, slot: int) -> void:
 	flag_captured.emit(team, slot)
 	callout.emit(&"announce_captured")
 	_update_hud()
-	if int(scores[team]) >= captures_to_win:
-		_win(team)
+	if int(scores[team]) >= captures_to_win or overtime:
+		_win(team) # in overtime the first capture wins (#1365)
 		return
 	_pause_left = capture_pause_sec
 	_pausing = true
@@ -516,6 +520,12 @@ func _ground_below(from: Vector2) -> Vector2:
 ## stays down: their respawn is already counting.
 func _place_players() -> void:
 	ModeKitScript.place_teams(round_manager, _watched, team_of, (home_position(0).x + home_position(1).x) * 0.5)
+
+## Whether the shared Sudden Death may end this overtime as a draw at its 60 s
+## backstop: never (#1365). A draw would restart the one-round match at 0-0; it
+## goes on until a capture or a wipe-out decides it, the rock rain escalating.
+func overtime_never_draws() -> bool:
+	return overtime
 
 ## Whether a capture has won the round, so the eliminations after it are no KOs (#521).
 func is_won() -> bool:
