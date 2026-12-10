@@ -40,12 +40,17 @@ const PAPER: Dictionary = {
 
 ## Night variant (#332): the dusk look pushed darker, with stars. Not in the
 ## round-robin `MOODS`; a stage with `night` set uses it in place of its own.
+## A mood with a `platform_rim` (only this one, #1366) outlines every platform
+## in it, so platforms stay visible against a dark sky.
 const NIGHT: Dictionary = {
 	"name": "night",
 	"sky_top": Color("#0a0d1f"), "sky_bottom": Color("#1c2547"),
 	"far": Color("#1a2140"), "mid": Color("#232b4f"),
 	"dress_sky": Color("#c8d2ff"), "dress_far": Color("#161c38"), "dress_mid": Color("#1d2444"),
 	"platform": Color("#2b3350"), "kill": Color("#ff6a4d"), "ink": Color("#0b0d18"),
+	# A moonlit rim round every platform (#1366): under the night tint the dark
+	# platform is about 1:1 with the hills and sky, the rim at least 3:1.
+	"platform_rim": Color("#d2dcff"),
 }
 
 const MOODS: Array[Dictionary] = [DAYLIGHT, DUSK, PAPER]

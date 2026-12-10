@@ -1403,6 +1403,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"bot_head_beside_a_wall_is_not_planted_1299",
 	"bot_comes_down_from_a_high_ledge_1309",
 	"bot_drops_only_onto_wide_ground_1309",
+	"night_platforms_stand_out_1366",
 	"sudden_death_rocks_fall_under_a_roof_1364",
 	"overtime_objective_or_wipe_out_wins_1365",
 	"rtt_bucket_edges_and_record_shape_1376",
@@ -4641,6 +4642,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _scenario_bot_comes_down_from_a_high_ledge_1309()
 		"bot_drops_only_onto_wide_ground_1309":
 			return await _scenario_bot_drops_only_onto_wide_ground_1309()
+		"night_platforms_stand_out_1366":
+			return await _scenario_night_platforms_stand_out_1366()
 		"sudden_death_rocks_fall_under_a_roof_1364":
 			return await _scenario_sudden_death_rocks_fall_under_a_roof_1364()
 		"overtime_objective_or_wipe_out_wins_1365":
@@ -66968,3 +66971,79 @@ func _scenario_relay_validates_rtt_bucket_1376() -> Array[String]:
 	await physics_frame
 	_scenario_completed = true
 	return failures
+
+## #1366: under the night tint, platforms stand out at least 3:1 from every
+## Night background colour they can sit in front of. The dark fill stays (about
+## 1:1, so players keep their contrast with it); a moonlit rim carries the 3:1.
+## Computed from `Palette.NIGHT` and `NightLighting.NIGHT_TINT`, not pixels:
+## the CanvasModulate multiplies each colour by the tint. Then every platform on
+## a night stage (the part and plain bodies, Cage's fillets) has the rim on its
+## outline, a day stage has none, and the Online joiner's night stage has it too.
+func _scenario_night_platforms_stand_out_1366() -> Array[String]:
+	var failures: Array[String] = []
+	var night: Dictionary = preload("res://scripts/Palette.gd").NIGHT
+	var tint: Color = preload("res://scripts/NightLighting.gd").NIGHT_TINT
+	var rim: Color = night["platform_rim"]
+	for key: String in ["sky_top", "sky_bottom", "far", "mid", "dress_far", "dress_mid", "platform"]:
+		var ratio: float = _contrast_1366(rim * tint, (night[key] as Color) * tint)
+		print("      rim vs %s %.2f:1" % [key, ratio])
+		if ratio < 3.0:
+			failures.append("the night rim is %.2f:1 against %s, under 3:1" % [ratio, key])
+	var ink_ratio: float = _contrast_1366((night["ink"] as Color) * tint, rim * tint)
+	if ink_ratio < 3.0:
+		failures.append("player ink is %.2f:1 against the rim, under 3:1" % ink_ratio)
+	for scene: String in ["Bowl", "Cage"]:
+		var day_stage: Node2D = _night_stage(false, scene)
+		var night_stage: Node2D = _night_stage(true, scene)
+		await process_frame
+		var day_rims: int = _rims_1366(day_stage, rim, failures, "%s by day" % scene)
+		if day_rims != 0:
+			failures.append("%s by day has %d night rims" % [scene, day_rims])
+		var visuals: int = 0
+		for node: Node in night_stage.find_children("*", "Polygon2D", true, false):
+			var body: Node = node.get_parent()
+			if body is StaticBody2D and (body.has_method("set_platform_color") or body.get_script() == null):
+				visuals += 1
+		var rims: int = _rims_1366(night_stage, rim, failures, "%s by night" % scene)
+		if visuals == 0 or rims != visuals:
+			failures.append("%s by night rims %d of its %d platform visuals" % [scene, rims, visuals])
+		day_stage.free()
+		night_stage.free()
+	var rig: Dictionary = {"nodes": [], "relay": null}
+	var client: Node = await _fx_client_976(rig)
+	var world: Dictionary = _rc_world_241(0, 1)
+	world["modifiers"] = [{"modifier_id": SnapshotCaptureScript976.NIGHT_MODIFIER_ID, "name": "night"}]
+	client.apply_snapshot(_rc_codec_241(world))
+	client._render()
+	if not client.stage_is_night():
+		failures.append("the joiner built the day stage")
+	elif _rims_1366(client._stage, rim, failures, "the joiner's night stage") == 0:
+		failures.append("the joiner's night stage has no platform rims")
+	await _rc_close_241(rig)
+	_scenario_completed = true
+	return failures
+
+## WCAG contrast ratio between two on-screen colours.
+func _contrast_1366(a: Color, b: Color) -> float:
+	var la: float = _wcag_luminance_1366(a)
+	var lb: float = _wcag_luminance_1366(b)
+	return (maxf(la, lb) + 0.05) / (minf(la, lb) + 0.05)
+
+func _wcag_luminance_1366(c: Color) -> float:
+	var channels: Array[float] = []
+	for v: float in [c.r, c.g, c.b]:
+		channels.append(v / 12.92 if v <= 0.04045 else pow((v + 0.055) / 1.055, 2.4))
+	return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+
+## Counts the night rims under `stage`, checking each is the rim colour and
+## traces its platform's outline.
+func _rims_1366(stage: Node, rim: Color, failures: Array[String], label: String) -> int:
+	var count: int = 0
+	for line: Node in stage.find_children("NightRim", "Line2D", true, false):
+		count += 1
+		var visual: Polygon2D = line.get_parent() as Polygon2D
+		if (line as Line2D).default_color != rim:
+			failures.append("%s: a rim is %s, not the night rim colour" % [label, (line as Line2D).default_color])
+		if visual == null or (line as Line2D).points != visual.polygon or not (line as Line2D).closed:
+			failures.append("%s: a rim does not trace its platform's outline" % label)
+	return count
