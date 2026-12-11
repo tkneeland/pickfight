@@ -82,9 +82,9 @@ extends Node
 ## frame. A release (a (0,0) packet) and a deliberate flick (a jump of at least
 ## `INPUT_FLICK_SNAP`) are passed through at once, never eased. Packets that
 ## arrive bunched are not collapsed to the newest (issue #669): they are queued
-## and played out in order, one per frame, two per frame while more than
-## `INPUT_QUEUE_CALM` (0, #1380) wait, so a stall's catch-up is a few small steps,
-## not one jump. Only packets
+## and played out in order, up to two per frame (three for a phone that sends
+## faster than the host's frame rate, #1380), so a stall's catch-up is a few small
+## steps, not one jump. Only packets
 ## go through this: a direct `Player.set_input_vector()` call is unsmoothed.
 ##
 ## Run the host with `-- --log-input` to print every decoded packet, every
@@ -201,7 +201,7 @@ const INPUT_FLICK_SNAP: float = 0.5
 ## held drag reaches exactly what the phone sends.
 const INPUT_SETTLE_EPSILON: float = 0.001
 ## A phone's packets are played one per frame; while more than INPUT_QUEUE_CALM
-## are waiting (a stall just ended), INPUT_QUEUE_CATCH_UP per frame, and never
+## (0: any waiting packet, #1380) are waiting, up to INPUT_QUEUE_CATCH_UP a frame, and never
 ## more than INPUT_QUEUE_MAX queued -- the oldest are dropped, which bounds the
 ## delay a long stall can leave behind (#669). #1380: calm used to be 2, which kept
 ## a standing backlog of up to two frames on a clean link (a 120 Hz phone, which
@@ -212,6 +212,15 @@ const INPUT_SETTLE_EPSILON: float = 0.001
 const INPUT_QUEUE_CALM: int = 0
 const INPUT_QUEUE_CATCH_UP: int = 2
 const INPUT_QUEUE_MAX: int = 6
+## A phone that sends faster than the host's frame rate (120 Hz display, the page
+## streams at display rate on the LAN, ADR-0002) puts two packets in every frame,
+## so a catch-up of 2 a frame never drains a backlog (#1380: after one Wi-Fi stall
+## it stayed about 4 packets, +25 ms, for good). Its packets carry half the sweep
+## each, so while the average arrival rate is over INPUT_RATE_FAST packets a
+## frame the catch-up is INPUT_QUEUE_CATCH_UP_FAST (3), the same sweep per frame.
+const INPUT_RATE_FAST: float = 1.5
+const INPUT_QUEUE_CATCH_UP_FAST: int = 3
+const INPUT_RATE_EASE: float = 0.03
 ## A phone over the relay (#683) has the internet's round trip on top, and TCP
 ## hands its packets over in bunches far more often than Wi-Fi does, so a
 ## standing queue of the LAN's size is felt as lag (#1270). Its queue catches up
@@ -285,10 +294,14 @@ class InputSmoother extends RefCounted:
 	## Packets that arrived bunched, waiting to be played in order (#669).
 	var _queue: PackedVector2Array = PackedVector2Array()
 	## Queue sizes: up to `queue_calm` waiting packets are played one a frame,
-	## more catch up; past `queue_max` the oldest are dropped. A relay phone's
+	## more catch up (with the default 0, every waiting packet is played at the
+	## catch-up rate, so no standing backlog is held back); past `queue_max` the oldest are dropped. A relay phone's
 	## seat uses the tighter RELAY_* pair (#1270, `use_relay_queue`).
 	var queue_calm: int = INPUT_QUEUE_CALM
 	var queue_max: int = INPUT_QUEUE_MAX
+	## Packets pushed since the last step, and their eased average per frame (#1380).
+	var _pushed: int = 0
+	var _rate: float = 1.0
 
 	## The relay's tighter queue (#1270) on or off; trims a queue already over the new cap.
 	func use_relay_queue(on: bool) -> void:
@@ -317,12 +330,16 @@ class InputSmoother extends RefCounted:
 			push(v)
 			return
 		target = v.limit_length(1.0)
+		_pushed += 1
 		_queue.append(target)
 		if _queue.size() > queue_max:
 			_queue = _queue.slice(_queue.size() - queue_max)
 
 	func step(delta: float) -> Vector2:
-		var take: int = mini(_queue.size(), 1 if _queue.size() <= queue_calm else INPUT_QUEUE_CATCH_UP)
+		_rate = lerpf(_rate, float(_pushed), INPUT_RATE_EASE)
+		_pushed = 0
+		var catch_up: int = INPUT_QUEUE_CATCH_UP_FAST if _rate > INPUT_RATE_FAST else INPUT_QUEUE_CATCH_UP
+		var take: int = mini(_queue.size(), 1 if _queue.size() <= queue_calm else catch_up)
 		if take > 0:
 			_aim = _queue[take - 1]
 			_queue = _queue.slice(take)
@@ -339,6 +356,8 @@ class InputSmoother extends RefCounted:
 		value = Vector2.ZERO
 		_aim = Vector2.ZERO
 		_queue.clear()
+		_pushed = 0
+		_rate = 1.0
 
 	## Jump straight to the newest packet, with nothing left to ease through
 	## (#1185: a drag let in after a respawn starts where it is, not by

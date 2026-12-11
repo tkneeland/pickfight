@@ -64503,17 +64503,22 @@ func _scenario_lan_phone_input_queue_adds_no_standing_delay_1380() -> Array[Stri
 	var failures: Array[String] = []
 	var results: Dictionary = {}
 	for hz: float in [60.0, 120.0]:
-		results[hz] = {"clean": _lan_queue_age_1380(hz, 8.0, 0), "stalls": _lan_queue_age_1380(hz, 8.0, 20)}
+		results[hz] = {"clean": _lan_queue_age_1380(hz, 8.0, 0), "stalls": _lan_queue_age_1380(hz, 8.0, 20), "recovery": _lan_queue_age_1380(hz, 0.0, 0, 5.0)}
 	for hz: float in [60.0, 120.0]:
 		var clean: Dictionary = results[hz]["clean"]
 		var stalls: Dictionary = results[hz]["stalls"]
-		print("      %3.0f Hz phone: clean mean %.1f ms (max %.1f), with stalls mean %.1f ms (p95 %.1f, max %.1f)" % [hz, clean["mean"], clean["max"], stalls["mean"], stalls["p95"], stalls["max"]])
+		var recovery: Dictionary = results[hz]["recovery"]
+		print("      %3.0f Hz phone: clean mean %.1f ms (max %.1f), with stalls mean %.1f ms (p95 %.1f, max %.1f), 2 s after one stall mean %.1f ms" % [hz, clean["mean"], clean["max"], stalls["mean"], stalls["p95"], stalls["max"], recovery["mean"]])
+		# A backlog left by one stall must drain: a 120 Hz phone's two packets a frame
+		# kept one for good at catch-up 2 (mean 41.6 ms 2 s later).
+		if float(recovery["mean"]) > 20.0:
+			failures.append("%.0f Hz phone: 2 s after one Wi-Fi stall the host still plays packets a mean of %.1f ms old, want at most 20 (the backlog never drained)" % [hz, recovery["mean"]])
 		# A packet is at best one frame (the host reads it at the next frame, 8 ms on
 		# average) plus the sender's jitter; the old calm-2 queue added another 8 ms (60 Hz) to 17 ms (120 Hz).
 		if float(clean["mean"]) > 20.0:
 			failures.append("%.0f Hz phone, clean link: the host plays packets a mean of %.1f ms old, want at most 20" % [hz, clean["mean"]])
-		if float(stalls["mean"]) > 55.0 or float(stalls["p95"]) > 75.0:
-			failures.append("%.0f Hz phone with Wi-Fi stalls: mean %.1f ms and p95 %.1f ms old, want at most 55 and 75" % [hz, stalls["mean"], stalls["p95"]])
+		if float(stalls["mean"]) > 40.0 or float(stalls["p95"]) > 75.0:
+			failures.append("%.0f Hz phone with Wi-Fi stalls: mean %.1f ms and p95 %.1f ms old, want at most 40 and 75" % [hz, stalls["mean"], stalls["p95"]])
 	# Over a real socket, the host applies a phone's packet in the next frame.
 	var rig: Dictionary = await _phone_rig_164(1, "Lag1380")
 	var stage: Node2D = rig["stage"]
@@ -64536,18 +64541,14 @@ func _scenario_lan_phone_input_queue_adds_no_standing_delay_1380() -> Array[Stri
 			pkt.encode_float(4, 0.0)
 			phone.send(pkt)
 			var frames: int = 0
-			while frames < 10 and absf((smoother.get("target") as Vector2).x - 0.6) > 0.01:
+			# A flick of 0.6 (at least INPUT_FLICK_SNAP) is applied at once, so the eased
+			# value is at it in the frame the drain reads the packet.
+			while frames < 10 and (smoother.get("value") as Vector2).distance_to(Vector2(0.6, 0.0)) > 0.02:
 				await process_frame
 				phone.poll()
 				frames += 1
-			# the target is set by the drain; the eased value must be at it within a frame or two
-			var applied: int = 0
-			while applied < 10 and (smoother.get("value") as Vector2).distance_to(Vector2(0.6, 0.0)) > 0.02:
-				await process_frame
-				phone.poll()
-				applied += 1
-			worst_frames = maxi(worst_frames, frames + applied)
-		print("      loopback: a 0.6 flick is applied within %d frames at worst" % worst_frames)
+			worst_frames = maxi(worst_frames, frames)
+		print("      loopback: a 0.6 flick is applied %d frames after it was sent at worst" % worst_frames)
 		if worst_frames > 3:
 			failures.append("a packet sent over the loopback socket took %d frames to be applied, want at most 3" % worst_frames)
 	await _close_phones([phone])
@@ -64555,9 +64556,10 @@ func _scenario_lan_phone_input_queue_adds_no_standing_delay_1380() -> Array[Stri
 	return failures
 ## One phone stream through the real InputSmoother at the host's 60 fps: sent at
 ## `send_hz`, each packet arriving up to `jitter_ms` late, and (when `stall_every`
-## > 0) every that-many-th packet held 50 ms so it lands with its followers.
+## > 0) every that-many-th packet held 50 ms so it lands with its followers, or
+## (`one_stall_at` >= 0) a single 50 ms stall at that time, measuring only the recovery.
 ## Returns how old (ms) the packet being played is, per frame.
-func _lan_queue_age_1380(send_hz: float, jitter_ms: float, stall_every: int) -> Dictionary:
+func _lan_queue_age_1380(send_hz: float, jitter_ms: float, stall_every: int, one_stall_at: float = -1.0) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 1380
 	var smoother: RefCounted = ControllerServerScript.InputSmoother.new()
@@ -64572,6 +64574,8 @@ func _lan_queue_age_1380(send_hz: float, jitter_ms: float, stall_every: int) -> 
 		if stall_every > 0 and i % stall_every == 0:
 			held_until = arrive + 0.05
 		arrive = maxf(arrive, held_until)
+		if one_stall_at >= 0.0 and t >= one_stall_at and t < one_stall_at + 0.05:
+			arrive = one_stall_at + 0.054
 		packets.append([arrive, t, Vector2(sin(t * 3.0), cos(t * 3.0))])
 		t += 1.0 / send_hz
 		i += 1
@@ -64587,7 +64591,8 @@ func _lan_queue_age_1380(send_hz: float, jitter_ms: float, stall_every: int) -> 
 			next += 1
 		smoother.step(dt)
 		var aim: Vector2 = smoother.get("_aim")
-		if born.has(aim):
+		# With one stall, only the frames from 2 s after it count: the recovery.
+		if born.has(aim) and (one_stall_at < 0.0 or now >= one_stall_at + 2.0):
 			ages.append((now - float(born[aim])) * 1000.0)
 	ages.sort()
 	var sum: float = 0.0
