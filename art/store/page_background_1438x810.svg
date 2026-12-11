@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1438" height="810" viewBox="0 0 1438 810">
+<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#bfe3f0"/><stop offset="1" stop-color="#e6f4f7"/></linearGradient></defs>
+<rect width="1438" height="810" fill="url(#sky)"/>
+<polygon points="0,810 0,470 180,421 360,518 539,373 719,518 899,421 1078,470 1258,421 1438,518 1438,810" fill="#9fcbdc"/>
+<polygon points="0,810 0,583 180,551 360,616 539,518 719,616 899,551 1078,583 1258,551 1438,616 1438,810" fill="#7fb6c9"/>
+<rect x="0" y="697" width="1438" height="113" fill="#2a3440"/>
+<rect x="0" y="697" width="1438" height="10" fill="#ffffff" fill-opacity="0.18"/>
+<rect x="72" y="628" width="69" height="69" fill="#E69F00" stroke="#14181d" stroke-width="5" stroke-linejoin="round"/>
+<rect x="91" y="648" width="11" height="13" fill="#ffffff"/>
+<rect x="96" y="653" width="6" height="8" fill="#14181d"/>
+<rect x="115" y="648" width="11" height="13" fill="#ffffff"/>
+<rect x="120" y="653" width="6" height="8" fill="#14181d"/>
+<rect x="230" y="628" width="69" height="69" fill="#3D8FD1" stroke="#14181d" stroke-width="5" stroke-linejoin="round"/>
+<rect x="249" y="648" width="11" height="13" fill="#ffffff"/>
+<rect x="254" y="653" width="6" height="8" fill="#14181d"/>
+<rect x="273" y="648" width="11" height="13" fill="#ffffff"/>
+<rect x="278" y="653" width="6" height="8" fill="#14181d"/>
+<rect x="1179" y="628" width="69" height="69" fill="#009E73" stroke="#14181d" stroke-width="5" stroke-linejoin="round"/>
+<rect x="1198" y="648" width="11" height="13" fill="#ffffff"/>
+<rect x="1203" y="653" width="6" height="8" fill="#14181d"/>
+<rect x="1222" y="648" width="11" height="13" fill="#ffffff"/>
+<rect x="1227" y="653" width="6" height="8" fill="#14181d"/>
+<rect x="1337" y="628" width="69" height="69" fill="#D55E00" stroke="#14181d" stroke-width="5" stroke-linejoin="round"/>
+<rect x="1357" y="648" width="11" height="13" fill="#ffffff"/>
+<rect x="1362" y="653" width="6" height="8" fill="#14181d"/>
+<rect x="1380" y="648" width="11" height="13" fill="#ffffff"/>
+<rect x="1385" y="653" width="6" height="8" fill="#14181d"/>
+<defs><linearGradient id="mid" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#14181d" stop-opacity="0"/><stop offset="0.3" stop-color="#14181d" stop-opacity="0.55"/><stop offset="0.7" stop-color="#14181d" stop-opacity="0.55"/><stop offset="1" stop-color="#14181d" stop-opacity="0"/></linearGradient></defs><rect width="1438" height="810" fill="url(#mid)"/>
+</svg>
