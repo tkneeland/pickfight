@@ -56371,9 +56371,11 @@ func _scenario_soccer_last_touch_is_nearest_player_review_gp() -> Array[String]:
 	soccer.free()
 	await _teardown(holder)
 	return failures
-## Issue #1007: a bot holding the sword passes over a sword pickup for the
-## staff one, and with only the sword pickup around it targets nothing; a bot
-## holding the pickaxe (the control) still takes the nearer sword pickup.
+## Issue #1007: a bot holding the dagger passes over a dagger pickup for the
+## boomstick one, and with only the dagger pickup around it targets nothing.
+## Issue #1299: a bot holding the pickaxe, or a weapon it lands little with
+## (the sword), passes over pickups of such weapons, and a pickaxe bot still
+## takes a dagger.
 func _scenario_bot_skips_pickup_of_held_weapon() -> Array[String]:
 	var failures: Array[String] = []
 	var made: Array = _bot313(true, -400.0, 400.0)
@@ -56385,22 +56387,32 @@ func _scenario_bot_skips_pickup_of_held_weapon() -> Array[String]:
 	var sword_pickup: Area2D = scene.instantiate() as Area2D
 	sword_pickup.set_weapon(load("res://resources/sword.tres"))
 	stage.add_child(sword_pickup)
-	sword_pickup.global_position = Vector2(-250, 250)
-	var staff_pickup: Area2D = scene.instantiate() as Area2D
-	staff_pickup.set_weapon(load("res://resources/staff.tres"))
-	stage.add_child(staff_pickup)
-	staff_pickup.global_position = Vector2(250, 250)
+	sword_pickup.global_position = Vector2(-300, 250)
+	var dagger_pickup: Area2D = scene.instantiate() as Area2D
+	dagger_pickup.set_weapon(load("res://resources/dagger.tres"))
+	stage.add_child(dagger_pickup)
+	dagger_pickup.global_position = Vector2(-250, 250)
+	var boomstick_pickup: Area2D = scene.instantiate() as Area2D
+	boomstick_pickup.set_weapon(load("res://resources/boomstick.tres"))
+	stage.add_child(boomstick_pickup)
+	boomstick_pickup.global_position = Vector2(250, 250)
 	await _await_ticks(2)
-	if bot._nearest_pickup() != sword_pickup:
-		failures.append("control: a pickaxe bot should take the nearer sword pickup, got %s" % bot._nearest_pickup())
-	player.set_weapon_stats(load("res://resources/sword.tres"))
+	if bot._nearest_pickup() != dagger_pickup:
+		failures.append("a pickaxe bot targets %s, want the nearer dagger pickup, not the sword one (#1299)" % bot._nearest_pickup())
+	player.set_weapon_stats(load("res://resources/dagger.tres"))
 	await _await_ticks(2)
-	if bot._nearest_pickup() != staff_pickup:
-		failures.append("a sword bot targets %s, want the staff pickup" % bot._nearest_pickup())
-	staff_pickup.queue_free()
+	if bot._nearest_pickup() != boomstick_pickup:
+		failures.append("a dagger bot targets %s, want the boomstick pickup" % bot._nearest_pickup())
+	boomstick_pickup.queue_free()
 	await _await_ticks(2)
 	if bot._nearest_pickup() != null:
-		failures.append("a sword bot with only a sword pickup targets %s, want none" % bot._nearest_pickup())
+		failures.append("a dagger bot with only a dagger and a sword pickup targets %s, want none" % bot._nearest_pickup())
+	player.set_weapon_stats(load("res://resources/sword.tres"))
+	await _await_ticks(2)
+	if not bot._holds_weak_weapon():
+		failures.append("a sword bot should count as holding a weak weapon (#1299)")
+	if bot._nearest_pickup() != dagger_pickup:
+		failures.append("a sword bot targets %s, want the dagger pickup" % bot._nearest_pickup())
 	await _teardown(stage)
 	return failures
 ## A bot that dies forgets its hook, wiggle, flight and pickup chase, and a
@@ -64785,7 +64797,7 @@ func _scenario_bot_ignores_health_pack_unless_hurt_1267() -> Array[String]:
 		failures.append("the bot does not recognise a health pack")
 	# A hurt pickaxe bot with a pack nearer than a weapon: never neither.
 	var weapon_pickup: Area2D = scene.instantiate() as Area2D
-	weapon_pickup.set_weapon(load("res://resources/sword.tres"))
+	weapon_pickup.set_weapon(load("res://resources/dagger.tres"))
 	stage.add_child(weapon_pickup)
 	weapon_pickup.global_position = Vector2(250, 250)
 	await _await_ticks(2)

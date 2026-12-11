@@ -798,7 +798,7 @@ func _choose_goal() -> void:
 	var chase_pickup: Node2D = null
 	if pickup != null and _is_health_pack(pickup) and in_detour:
 		chase_pickup = pickup
-	elif _holds_pickaxe():
+	elif _holds_pickaxe() or _holds_weak_weapon():
 		chase_pickup = pickup if pickup != null and not _is_health_pack(pickup) else _nearest_pickup(true)
 	elif in_detour:
 		chase_pickup = pickup
@@ -1048,6 +1048,8 @@ func _nearest_pickup(skip_packs: bool = false) -> Node2D:
 			continue
 		if _same_weapon_as_held(pickup):
 			continue # a weapon it already holds gains nothing (#1007)
+		if (_holds_pickaxe() or _holds_weak_weapon()) and _is_weak_weapon(pickup):
+			continue # not worth trading for (#1299)
 		if _is_health_pack(pickup) and (skip_packs or float(player.get("damage")) <= 0.0):
 			continue # a health pack gains an unhurt bot nothing, and `skip_packs` wants weapons only (#1267)
 		var at: Vector2 = (pickup as Node2D).global_position
@@ -1062,6 +1064,27 @@ func _nearest_pickup(skip_packs: bool = false) -> Node2D:
 ## the pickaxe is looking for.
 func _is_health_pack(pickup: Node) -> bool:
 	return pickup.get("is_health_pack") == true
+
+## Issue #1299: the weapons a bot lands with. Measured over 48 Summit Stock
+## rounds, the pickaxe did most of the damage, the dagger, boomstick and
+## fishing rod landed well, and every other weapon (axe, sword, staff, shield,
+## umbrella...) landed about a fifth as much per second. A bot trading the
+## pickaxe for one took 35 to 45 s per KO instead of 30. A bot holding the
+## pickaxe passes over pickups of any other weapon, and a bot holding one
+## hunts a replacement as a pickaxe bot does.
+const GOOD_WEAPONS: PackedStringArray = ["pickaxe", "boomstick", "dagger", "fishing_rod"]
+
+## True when the bot itself holds one of the other weapons: it hunts a replacement as a bot
+## holding the pickaxe does.
+func _holds_weak_weapon() -> bool:
+	var stats: Variant = player.get("weapon_stats")
+	return stats is Resource and not GOOD_WEAPONS.has((stats as Resource).resource_path.get_file().get_basename())
+
+func _is_weak_weapon(pickup: Node) -> bool:
+	var offered: Variant = pickup.get("weapon_stats")
+	if not (offered is Resource):
+		return false
+	return not GOOD_WEAPONS.has((offered as Resource).resource_path.get_file().get_basename())
 
 ## Issue #1007: true when the pickup carries the weapon the bot already holds.
 func _same_weapon_as_held(pickup: Node) -> bool:
