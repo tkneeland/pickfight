@@ -55,7 +55,7 @@ The Next Fest demo is the same game with a content slice, chosen by one flag: th
 | # | Item | Who | Blocked on | Status |
 |---|---|---|---|---|
 | 2.1 | Short description, long description, tags, feature list. Draft from `docs/FEATURES.md` | agent drafts, owner approves | name | partial (draft in `docs/launch/store-page.md`, needs owner approval, #712) |
-| 2.2 | Capsule and library art (sizes below, all **verify**) | owner or commissioned artist; agent can lay out from `docs/art/` | art budget (#685) | partial (logo and six capsule exports in `art/logo/capsules/`; page background and icons missing) |
+| 2.2 | Capsule and library art (sizes below, all **verify**) | owner or commissioned artist; agent can lay out from `docs/art/` | art budget (#685) | partial (logo and six capsule exports in `art/logo/capsules/`; page background and client/community icons made in-house in `art/store/`, #1318; the Steamworks upload is still the owner's) |
 | 2.3 | At least 5 screenshots, 1920x1080 (**verify** minimum). Capture with the existing screenshot tools (`tools/`) and playtest footage | agent | none | done (9 shots in `docs/launch/screenshots/`, regenerate with `tools/capture_store_screenshots.gd`, #723) |
 | 2.4 | Trailer: cut from playtest footage; the game has an F9 instant replay that saves ~10 s PNG sequences to `user://clips/` (#329, ADR-0020, 256x144, too small for a trailer). Record the trailer with a screen recorder (OBS) at 1080p or higher during playtests instead; use F9 clips only as a reference for moments worth re-capturing | owner (edits) | none | todo (owner edits it from Claude's shot list, `docs/launch/trailer-shot-list.md`, #728; Next Fest trailer due May 3 2027) |
 | 2.5 | System requirements, supported languages (English plus 8, #688), controller support flag (partial/full, see section 6) | agent | 6.x | partial (draft in `docs/launch/store-page.md`, needs owner approval, #712) |
@@ -79,7 +79,7 @@ Capsule sizes to **verify** against the current Steamworks "Store graphical asse
 | Library logo | up to 1280 x 720, transparent PNG |
 | Client icon / community icon | 256 x 256 / 184 x 184 (**verify**) |
 
-Art in the repo today: the logo (`art/logo/logo.svg`, and `art/logo/logo_1024.png`, 1024x256 with transparency, which fits the library logo bound; **verify** before using it as one) and six capsule exports in `art/logo/capsules/` (header 920x430, small 462x174, main 1232x706, vertical 748x896, library 600x900, library hero 3840x1240; the first four are 2x the sizes above). Not yet in the repo: page background, client and community icons. The owner's budget decision on capsule art and logo is still open with Austin (#685), so item 2.2 stays `partial`. Status: partial.
+Art in the repo today: the logo (`art/logo/logo.svg`, and `art/logo/logo_1024.png`, 1024x256 with transparency, which fits the library logo bound; **verify** before using it as one) and six capsule exports in `art/logo/capsules/` (header 920x430, small 462x174, main 1232x706, vertical 748x896, library 600x900, library hero 3840x1240; the first four are 2x the sizes above). The page background (1438x810), client icon (256x256) and community icon (184x184) are in `art/store/` (made in-house from the logo and capsule scene, owner decision 2026-12-11, #1318; regenerate with `python3 tools/gen_logo_art.py`; the PNGs are rasterised from the SVGs; the folder has a `.gdignore`, so the game never imports it). Item 2.2 stays `partial` until they are uploaded in Steamworks. Status: partial.
 
 ### 3. Ratings and compliance
 | # | Item | Who | Blocked on | Status |
@@ -179,7 +179,7 @@ All in-game text is translatable (#367) and ships in English plus the 8 language
 1. Decide publisher entity, then create the Steamworks account and finish tax/bank forms (1.1, 1.2).
 2. Pay the $100 app fee (1.3) and send the AppID/depot IDs.
 3. Submit the store page for review (2.7) so the Coming Soon page is live by mid-December 2026, and register the Steam Playtest by about Dec 28 2026 (`docs/launch/owner-decisions.md`).
-4. Finish store art (page background, icons; budget with Austin, #685), the name is locked (4.4 done, #1319). Remote Play Together is off at launch (6.2).
+4. Upload the store art in Steamworks (page background and icons are in `art/store/`, #1318), the name is locked (4.4 done, #1319). Remote Play Together is off at launch (6.2).
 5. Edit the trailer from the shot list by May 3 2027 (2.4), and test Steam overlay compatibility (6.4).
 6. Create the builder account and add secrets (5.4, 5.5); later Apple membership for notarization (5.8).
 

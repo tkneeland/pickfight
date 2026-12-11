@@ -5,6 +5,8 @@ The logo is hand-built flat shapes in the Palette.gd colours (#255): chunky
 letters each in a player colour, an ink outline and a hard offset shadow, and
 the first I is a pickaxe. Run from the repo root:  python3 tools/gen_logo_art.py
 then rasterise with:  godot --headless --path . -s tools/export_logo_pngs.gd
+It also writes the Steam page background and icons into art/store/ (issue #1318; that
+folder has a .gdignore, so rasterise those SVGs with any renderer at the size in the name).
 """
 import os
 
@@ -113,6 +115,39 @@ CAPSULES = {  # name: (w, h, logo width fraction, logo centre y, ground y fracti
     "library_600x900": (600, 900, 0.94, 0.30, 0.86),
 }
 
+def page_background(w, h):
+    """Steam page background (1438x810): the capsule scene without the logo, dimmed behind the middle
+    so the store page text stays readable (Steam draws the page content over the centre)."""
+    cast = [(0.05, PLAYERS[0]), (0.16, PLAYERS[1]), (0.82, PLAYERS[2]), (0.93, PLAYERS[3])]
+    fade = ('<defs><linearGradient id="mid" x1="0" y1="0" x2="1" y2="0">'
+            f'<stop offset="0" stop-color="{INK}" stop-opacity="0"/>'
+            f'<stop offset="0.3" stop-color="{INK}" stop-opacity="0.55"/>'
+            f'<stop offset="0.7" stop-color="{INK}" stop-opacity="0.55"/>'
+            f'<stop offset="1" stop-color="{INK}" stop-opacity="0"/></linearGradient></defs>'
+            f'<rect width="{w}" height="{h}" fill="url(#mid)"/>')
+    return scene(w, h, h * 0.86, cast) + "\n" + fade
+
+
+def icon(size):
+    """Square client / community icon: the pickaxe I from the logo on a sky tile with a platform strip."""
+    head, shaft = pick_cell()
+    ground = 190
+    body = [f'<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{SKY_TOP}"/><stop offset="1" stop-color="{SKY_BOTTOM}"/></linearGradient></defs>',
+            '<rect width="256" height="256" fill="url(#sky)"/>',
+            f'<polygon points="0,200 60,150 110,185 170,140 256,190 256,256 0,256" fill="{FAR}"/>',
+            f'<rect y="{ground}" width="256" height="66" fill="{PLATFORM}"/>',
+            '<rect y="190" width="256" height="6" fill="#ffffff" fill-opacity="0.18"/>']
+    # the pickaxe cell is 150x240; scale to fit and centre it, shadow offset like the logo
+    k = 0.72
+    ox, oy = (256 - 150 * k) / 2, 14
+    shadow = (head + shaft).replace(f'fill="{STEEL}"', f'fill="{INK}"').replace(f'fill="{WOOD}"', f'fill="{INK}"').replace(f'fill="{PLAYERS[6]}"', f'fill="{INK}"')
+    body.append(f'<g transform="translate({ox:.1f},{oy}) scale({k})">'
+                f'<g transform="translate(12,14)" stroke="{INK}" stroke-width="{SW}" stroke-linejoin="round">{shadow}</g>'
+                f'<g stroke="{INK}" stroke-width="{SW}" stroke-linejoin="round">{shaft}{head}</g></g>')
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" viewBox="0 0 256 256">\n'
+            + "\n".join(body) + "\n</svg>\n")
+
+
 if __name__ == "__main__":
     here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "art", "logo")
     os.makedirs(os.path.join(here, "capsules"), exist_ok=True)
@@ -126,3 +161,9 @@ if __name__ == "__main__":
     hw, hh = 3840, 1240
     write(os.path.join(here, "capsules", "library_hero_3840x1240.svg"),
           svg(hw, hh, logo_fit(hw, hh, 0.7, 0.5)))
+    # Steam page background and icons (issue #1318). art/store has a .gdignore: the game never imports these.
+    store = os.path.join(here, "..", "store")
+    os.makedirs(store, exist_ok=True)
+    write(os.path.join(store, "page_background_1438x810.svg"), svg(1438, 810, page_background(1438, 810)))
+    write(os.path.join(store, "client_icon_256.svg"), icon(256))
+    write(os.path.join(store, "community_icon_184.svg"), icon(184))

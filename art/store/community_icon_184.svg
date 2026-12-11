@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="184" height="184" viewBox="0 0 256 256">
+<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#bfe3f0"/><stop offset="1" stop-color="#e6f4f7"/></linearGradient></defs>
+<rect width="256" height="256" fill="url(#sky)"/>
+<polygon points="0,200 60,150 110,185 170,140 256,190 256,256 0,256" fill="#9fcbdc"/>
+<rect y="190" width="256" height="66" fill="#2a3440"/>
+<rect y="190" width="256" height="6" fill="#ffffff" fill-opacity="0.18"/>
+<g transform="translate(74.0,14) scale(0.72)"><g transform="translate(12,14)" stroke="#14181d" stroke-width="10" stroke-linejoin="round"><path d="M0,80Q75,-84 150,80L150,120Q75,-20 0,120Z" fill="#14181d"/><path d="M52,55H98V200H52Z" fill="#14181d"/><path d="M10,196H140V240H10Z" fill="#14181d"/></g><g stroke="#14181d" stroke-width="10" stroke-linejoin="round"><path d="M52,55H98V200H52Z" fill="#8a5a33"/><path d="M10,196H140V240H10Z" fill="#F5E24A"/><path d="M0,80Q75,-84 150,80L150,120Q75,-20 0,120Z" fill="#E8E6F0"/></g></g>
+</svg>
