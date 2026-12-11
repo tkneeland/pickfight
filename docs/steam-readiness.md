@@ -11,7 +11,7 @@ Ordered checklist to ship Pickfight on Steam. Itch stays the private-friends cha
 | Decision | Value |
 |---|---|
 | Price | $6.99, launch discount $4.99 for 14 days (partner meeting, 2026-11-11, #685; was $9.99, 2026-10-18) |
-| Name | Title text "PickFight" (owner, 2026-10-18; all-caps logo, `docs/launch/owner-decisions.md`); the 2026-10-01 note said "Pickfight", the rest of this repo still writes "Pickfight" (a spelling cleanup, not an open decision). 2026-10-01 search found no Steam title named Pickfight or Pick Fight; nearest is "Pickup n' Fight" on itch (free, small). Re-check at name lock. |
+| Name | Title text "PickFight" (owner, 2026-10-18; all-caps logo, `docs/launch/owner-decisions.md`); the 2026-10-01 note said "Pickfight", the rest of this repo still writes "Pickfight" (a spelling cleanup, not an open decision). 2026-10-01 search found no Steam title named Pickfight or Pick Fight; nearest is "Pickup n' Fight" on itch (free, small). **Locked 2026-12-11 (#1319):** clearance search re-run at lock time, nothing blocks the name (see 4.4). |
 | Language | **Superseded 2026-10-18:** English plus 8 languages (zh-Hans, ru, es-419, pt-BR, de, fr, ja, ko), shipped in #688; Claude translates, volunteers proofread, no paid agency (`docs/launch/owner-decisions.md`). The 2026-10-01 "English only" answer is void. |
 | Playing without a phone | Gamepad (right stick = arm, relative vector) in either match kind; in an Online or Solo match the host-PC mouse seat is claimed by itself (#435: no "Play on this PC" toggle); no shared keyboard |
 | Online | Keep Fly relay and room codes for itch; Steam builds add Steam lobbies and friend invites over the same relay (#298) |
@@ -24,7 +24,7 @@ Ordered checklist to ship Pickfight on Steam. Itch stays the private-friends cha
 |---|---|---|
 | Release date | **Superseded 2026-10-18:** full **1.0 on Thu Jul 22 2027** (no Early Access). Store page "Coming Soon" mid-December 2026; Steam Playtest during Couch Co-Op Fest (Feb 2027); demo in **Steam Next Fest, June 2027** (demo content still to decide with Austin, #448). Old 2026-10-01 plan (Feb Next Fest, March EA) is void. | owner |
 | Launch price per region | **Superseded 2026-11-11 (was $9.99 USD, 20% launch week, DLC $4.99; now $6.99, $4.99 for 14 days, DLC $2.99, #1246).** Earlier: **$9.99 USD** at 1.0, **20% launch-week discount**, Steam recommended regional prices as-is. Soundtrack DLC $4.99 on launch day; no other paid DLC. | owner |
-| Final name / trademark check | "PickFight"; trademark: run a clearance search only, do not file (owner, 2026-10-18) | owner |
+| Final name / trademark check | "PickFight"; trademark: run a clearance search only, do not file (owner, 2026-10-18) | **done, locked 2026-12-11** (#1319) |
 | Early Access vs 1.0 | **Superseded 2026-10-18:** full **1.0**, no Early Access | owner |
 | Publisher entity (individual vs company) | **Reopened 2026-10-18:** to decide with Austin (individual, Austin, or an LLC) before the Nov 2026 signup, with the revenue split (#685). The 10-01 answer was the owner as an individual; drives tax/bank forms and macOS/Windows signing identity | owner |
 
@@ -94,7 +94,7 @@ Art in the repo today: the logo (`art/logo/logo.svg`, and `art/logo/logo_1024.pn
 | 4.1 | Sound effects are Kenney packs, CC0 1.0, credited in `CREDITS.md`; CC0 allows commercial use with no attribution | agent | none | done |
 | 4.2 | Re-audit every asset type before release: `assets/music/` (confirm licence and source is in `CREDITS.md`), the synthesised announcer lines, fonts, any art. Anything not CC0/own must have a licence that allows commercial sale | agent | none | **done** (#721: every file under `assets/` audited: Kenney SFX, nine OpenGameArt CC0 tracks, own synthesised announcer and grunts, OFL fonts (Lilita One and Nunito in `art/fonts/`), own logo art; `CREDITS.md` now has an Art section) |
 | 4.3 | Godot's MIT licence text and third-party notices must ship with the game (Godot: Project, Export includes them via Help, Copyright info; add a `THIRD-PARTY.md` or in-game credits screen). If GodotSteam is added, include its MIT notice and the Steamworks SDK terms | agent | 5.x | **done** (#721: `THIRD-PARTY.md`, shown on the in-game Credits screen and included in exports) |
-| 4.4 | Trademark/name check, and EULA/terms if wanted | owner | name | todo |
+| 4.4 | Trademark/name check, and EULA/terms if wanted | owner | name | name check **done 2026-12-11** (#1319): web searches (Steam, itch.io, app stores, USPTO records via Justia) found no live PICKFIGHT / PICK FIGHT title or mark for games or software; only PICKAFIGHT (dead) and PICK A FIGHT (abandoned 2020), and the close Steam title "Pichenette" and itch "Pickup n' Fight" are different names. Search only, nothing filed (owner, 2026-10-18); this is not a legal opinion. EULA/terms: todo |
 
 ### 5. Builds, depots and SteamPipe
 
@@ -179,7 +179,7 @@ All in-game text is translatable (#367) and ships in English plus the 8 language
 1. Decide publisher entity, then create the Steamworks account and finish tax/bank forms (1.1, 1.2).
 2. Pay the $100 app fee (1.3) and send the AppID/depot IDs.
 3. Submit the store page for review (2.7) so the Coming Soon page is live by mid-December 2026, and register the Steam Playtest by about Dec 28 2026 (`docs/launch/owner-decisions.md`).
-4. Finish store art (page background, icons; budget with Austin, #685), run the trademark clearance search (4.4) and lock the name. Remote Play Together is off at launch (6.2).
+4. Finish store art (page background, icons; budget with Austin, #685), the name is locked (4.4 done, #1319). Remote Play Together is off at launch (6.2).
 5. Edit the trailer from the shot list by May 3 2027 (2.4), and test Steam overlay compatibility (6.4).
 6. Create the builder account and add secrets (5.4, 5.5); later Apple membership for notarization (5.8).
 
