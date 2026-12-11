@@ -2,7 +2,7 @@
 
 > **Draft only, not legal advice.** Written by Claude for #1249 step 4 from the terms the three partners agreed on Nov 11 2026 (#685, "Decided at the partner meeting" and rounds 2 and 3; [owner-decisions.md](owner-decisions.md)). New York requires a written operating agreement signed within 90 days of filing the Articles of Organization. Have it reviewed (SCORE, a law-school small-business clinic, or a lawyer) before anyone signs.
 >
-> Anything marked **[PARTNERS TO DECIDE]** was not covered at the meeting. The draft gives a suggestion; Tommy, Austin and Sam choose. Everything else is a term the partners already set. Names and dates go in by hand when signing; no personal details (SSN, home address, bank numbers) belong in this repo.
+> Anything marked **[PARTNERS TO DECIDE]** was not covered at the meeting. The draft gives a suggestion; Tommy, Austin and Sam choose. Everything else is a term the partners set on Nov 11, except the plain-language wording and the list of "important decisions" in section 3, which Claude spelled out from "unanimous for anything important" (check that list). Names and dates go in by hand when signing; no personal details (SSN, home address, bank numbers) belong in this repo.
 
 ## 1. The company
 
