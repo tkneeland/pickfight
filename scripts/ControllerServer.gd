@@ -83,8 +83,8 @@ extends Node
 ## `INPUT_FLICK_SNAP`) are passed through at once, never eased. Packets that
 ## arrive bunched are not collapsed to the newest (issue #669): they are queued
 ## and played out in order, one per frame, two per frame while more than
-## `INPUT_QUEUE_CALM` wait, so a stall's catch-up is a few small steps, not
-## one jump. Only packets
+## `INPUT_QUEUE_CALM` (0, #1380) wait, so a stall's catch-up is a few small steps,
+## not one jump. Only packets
 ## go through this: a direct `Player.set_input_vector()` call is unsmoothed.
 ##
 ## Run the host with `-- --log-input` to print every decoded packet, every
@@ -203,10 +203,15 @@ const INPUT_SETTLE_EPSILON: float = 0.001
 ## A phone's packets are played one per frame; while more than INPUT_QUEUE_CALM
 ## are waiting (a stall just ended), INPUT_QUEUE_CATCH_UP per frame, and never
 ## more than INPUT_QUEUE_MAX queued -- the oldest are dropped, which bounds the
-## delay a long stall can leave behind (#669).
-const INPUT_QUEUE_CALM: int = 2
+## delay a long stall can leave behind (#669). #1380: calm used to be 2, which kept
+## a standing backlog of up to two frames on a clean link (a 120 Hz phone, which
+## the page sends at display rate on the LAN, fills the queue as fast as it plays),
+## and max used to be 10; 0 and 6 cut the played packet's age from 25 to 17 ms on a
+## clean link and from 73 to 47 ms (120 Hz) under Wi-Fi stalls, and still keep the
+## jittery-input smoothness checks green.
+const INPUT_QUEUE_CALM: int = 0
 const INPUT_QUEUE_CATCH_UP: int = 2
-const INPUT_QUEUE_MAX: int = 10
+const INPUT_QUEUE_MAX: int = 6
 ## A phone over the relay (#683) has the internet's round trip on top, and TCP
 ## hands its packets over in bunches far more often than Wi-Fi does, so a
 ## standing queue of the LAN's size is felt as lag (#1270). Its queue catches up
