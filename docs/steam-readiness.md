@@ -40,6 +40,23 @@ The Next Fest demo is the same game with a content slice, chosen by one flag: th
 
 `--demo` on its own is the older showcase mode (random weapons, 120 Hz physics), not this; `--demo-build` is the demo.
 
+## Next Fest plan, June 14 to 21 2027 (#1321, epic #1330)
+
+The owner decided to enter (2026-10-17, confirmed on #1321 on 2026-12-11). Checked against Valve's June 2027 Next Fest page on 2026-12-11: Valve cancelled the **February 2027** edition (Feb 22 to Mar 1), but the **June 14 to 21 2027** edition is on the schedule. Valve says the dates may change, so re-check the page in early 2027 (`docs/launch/playbook.md`, Next Fest section).
+
+| Date (2027) | Milestone | Who | Blocked on | Status |
+|---|---|---|---|---|
+| Dec 2026 | Steamworks app and Coming Soon page live; the demo needs its own app ID, created once the main app exists (`STEAM_DEMO_APP_ID`, `docs/steam-upload.md`) | owner | 1.1 to 1.3, 2.7 | todo |
+| mid-Apr | Demo content settled with Austin (#448, closed): the slice in "Demo contents" above | owner | none | done |
+| **Apr 25** | **Register the demo for Next Fest in Steamworks** | owner | the demo app ID | todo |
+| **May 3** | Next Fest trailer due, cut from the 70 s store trailer (`docs/launch/trailer-shot-list.md`, 2.4) | owner (edits) | playtest footage | todo |
+| **May 17** | Demo build uploaded on its own app ID (`tools/export.sh demo`, SteamPipe steps in section 5); leaves two weeks for Valve's build review (5.9) | owner uploads, agent fixes the build | 5.1 to 5.5, 6.x | todo |
+| **May 31** | Every required Next Fest item is in (page, trailer, demo, store assets) | owner | the rows above | todo |
+| Jun 3 | Press preview; keys and the press kit go out (`docs/launch/press-kit.md`, `docs/launch/outreach-emails.md`) | owner | May 31 items | todo |
+| Jun 14 | Demo live, Next Fest announcement posted at least 30 minutes before 10 AM Pacific (`docs/launch/steam-announcements.md`, post 2); Discord event on days 1 and 2 (`docs/launch/discord-server.md`) | owner | all of the above | todo |
+
+The dates in bold are the ones Valve enforces. The playtest (Feb 2027) runs first so the one-time demo launch is not spent early (`docs/launch/playtest-plan.md`). #1321 closes when the demo is live on Jun 14; until then this table is the status record.
+
 ## Checklist (in order)
 
 ### 1. Steamworks account and app
