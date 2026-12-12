@@ -1398,6 +1398,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"bot_route_map_of_summit_1299",
 	"bot_leaves_summit_tower_by_a_step_1299",
 	"bot_swings_when_propped_on_its_axe_1299",
+	"player_past_the_world_edge_is_eliminated_1299",
 	"bot_held_still_in_air_does_not_count_as_propped_1299",
 	"bot_perched_on_a_rival_does_not_count_as_propped_1299",
 	"bot_knocked_off_its_prop_lets_go_1299",
@@ -4629,11 +4630,13 @@ func _run_scenario(name: String) -> Array[String]:
 			# King of the Hill only: Summit's Stock round ends under the cap on about
 			# 70% of seeds (48 measured, with #1299's route planning); route planning did
 			# not raise that, so the rest is tracked on #1299 with the numbers.
-			return await _bot_rounds_1291_on("Summit", [GameModesType.KING_OF_THE_HILL] as Array[String])
+			return await _bot_rounds_1291_on("Summit", [GameModesType.STOCK] as Array[String] if OS.get_environment("PF_SEED_OFF") != "" else [GameModesType.KING_OF_THE_HILL] as Array[String])
 		"bot_route_map_of_summit_1299":
 			return await _bot_route_map_of_summit_1299()
 		"bot_leaves_summit_tower_by_a_step_1299":
 			return await _bot_leaves_summit_tower_by_a_step_1299()
+		"player_past_the_world_edge_is_eliminated_1299":
+			return await _scenario_player_past_the_world_edge_is_eliminated_1299()
 		"bot_swings_when_propped_on_its_axe_1299":
 			return await _scenario_bot_swings_when_propped_on_its_axe_1299()
 		"bot_held_still_in_air_does_not_count_as_propped_1299":
@@ -38156,7 +38159,7 @@ func _bot_round_409(mode: String, cap_sec: float, failures: Array[String]) -> fl
 		return -1.0
 	for i in 4:
 		var bot: Node = BotScript.new()
-		bot.rng.seed = BOT_SEED + i
+		bot.rng.seed = BOT_SEED + i + int(OS.get_environment("PF_SEED_OFF"))
 		bot.player = players[i]
 		bot.output = players[i].set_input_vector
 		stage.add_child(bot)
@@ -38915,7 +38918,7 @@ func _bot_round_409_on(stage_name: String, mode: String, cap_sec: float, failure
 	rm.round_end_pause_sec = 30.0
 	rm.min_players_to_start = 2
 	rm.game_mode = mode
-	rm.match_seed = 7
+	rm.match_seed = 7 + int(OS.get_environment("PF_SEED_OFF"))
 	stage.add_child(rm)
 	var rig: Dictionary = {"stage": stage, "rm": rm, "players": players, "roster": roster}
 	# Classic has no mode node, so its round has started once the manager is active.
@@ -38933,6 +38936,11 @@ func _bot_round_409_on(stage_name: String, mode: String, cap_sec: float, failure
 	var began: int = _game_msec()
 	var ended: bool = await _await_condition(func() -> bool: return rm._state == RoundManagerType.State.ROUND_END, int(cap_sec * 1000.0))
 	var took: float = float(_game_msec() - began) / 1000.0 if ended else -1.0
+	if not ended:
+		var node: Node = rm.game_mode_node()
+		for i in 4:
+			var pl: RigidBody2D = players[i]
+			print("      DIAG p%d alive=%s pos=%s lives=%s hp=%s" % [i, pl.alive, pl.global_position, node.lives_of(i) if node != null and node.has_method("lives_of") else "?", pl.get("health")])
 	await _teardown(stage)
 	return took
 ## Carousel: every route between the shoulders and the hub tips or turns. A bot
@@ -66465,6 +66473,28 @@ func _bot_leaves_summit_tower_by_a_step_1299() -> Array[String]:
 ## low as if thrown kept it there, and the bot never swung (0 damage in 61
 ## attack-seconds over 48 Summit rounds). With the axe against a rival standing
 ## still on the arena floor, it lands a hit within 20 s.
+## #1299: the floor kill zone is 8000 px wide, so a player flung past its edge fell
+## beside it forever, alive, and a Stock round never ended. Far below the stage or far
+## to a side the player is eliminated; a player near the edge of the zone is not.
+func _scenario_player_past_the_world_edge_is_eliminated_1299() -> Array[String]:
+	var failures: Array[String] = []
+	var stage: Node2D = _new_stage()
+	var near: RigidBody2D = _spawn_player(stage, Vector2(6000.0, 500.0))
+	var low: RigidBody2D = _spawn_player(stage, Vector2(7000.0, 10100.0))
+	var wide: RigidBody2D = _spawn_player(stage, Vector2(20100.0, 0.0))
+	near.gravity_scale = 0.0
+	wide.gravity_scale = 0.0
+	await _await_ticks(ROSTER_SWAP_TICKS)
+	await _await_ticks(5)
+	if not near.alive:
+		failures.append("a player at x=6000, y=500 was eliminated (inside the world)")
+	if low.alive:
+		failures.append("a player at y=10100 was still alive")
+	if wide.alive:
+		failures.append("a player at x=20100 was still alive")
+	print("      near alive %s, low alive %s, wide alive %s" % [near.alive, low.alive, wide.alive])
+	await _teardown(stage)
+	return failures
 func _scenario_bot_swings_when_propped_on_its_axe_1299() -> Array[String]:
 	var failures: Array[String] = []
 	var made: Array = _bot313(true, 160.0, -160.0)

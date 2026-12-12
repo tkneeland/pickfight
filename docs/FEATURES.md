@@ -7,6 +7,7 @@ Shipped-feature inventory (evidence: closed issue numbers). Read it before propo
 ## Core movement and combat
 - Weapon is the arm: force-driven jointed weapon, relative-vector drag aim (#1, #2, ADR-0003/0005/0006)
 - Damage, blocking, knockback, ring-out deaths (#2)
+- A fighter flung past the edge of the 8000 px floor kill zone, more than 10000 px below the stage or 20000 px to a side, is eliminated instead of falling forever, so a Stock round always ends (#1299)
 - Strike damage scales with head speed: a swing under 700 px/s deals nothing, damage rises to the weapon's full value at 2200 px/s and keeps scaling past it up to twice that value (reached at 3700 px/s), and no single strike exceeds 90 (#2)
 - Weapon heads bite into surfaces for traction; weapons and traversal made more responsive (#110, #136, #180, #181)
 - A steady circular swing on flat ground always rolls the player the way it turns, for every weapon, however the thumb circles (#667): while the drag is circling and the head is over the floor, the part of the extension push that would throw the body against the circling (head planted ahead, pushing out) is faded out; a straight push down (a vault) is unchanged

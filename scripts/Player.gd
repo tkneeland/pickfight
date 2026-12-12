@@ -68,6 +68,11 @@ const MagnetScript := preload("res://scripts/Magnet.gd")
 ## Slack on the fire countdown: the interval is summed from fixed physics
 ## deltas, and 300 sixtieths of a second may sum to a hair under 5 s.
 const FIRE_CLOCK_EPSILON: float = 0.000001
+## Out of the world (#1299): the floor kill zone is 8000 px wide, so a player
+## flung past its edge falls beside it forever, alive, and a Stock round never
+## ends. Past this far down, or this far to a side, the player is eliminated.
+const WORLD_FALL_LIMIT_Y: float = 10000.0
+const WORLD_SIDE_LIMIT_X: float = 20000.0
 
 enum DebugSource { NONE, MOUSE, KEYBOARD }
 
@@ -354,6 +359,9 @@ func _enter_tree() -> void:
 func _physics_process(delta: float) -> void:
 	_sync_spawn_ghosting()
 	if not alive:
+		return
+	if global_position.y > WORLD_FALL_LIMIT_Y or absf(global_position.x) > WORLD_SIDE_LIMIT_X:
+		eliminate()
 		return
 	if _rig_is_live():
 		_haft_tip_before = _haft_tip_at_tick_end
