@@ -356,11 +356,22 @@ func _enter_tree() -> void:
 	if _stats != null:
 		_build_rig.call_deferred()
 
+## Past the world's edge, measured from the player's parent: the stage a player
+## is added to sits at the origin in a match, and elsewhere in a demo or a
+## scenario copy, which must not read as out of the world.
+func _is_out_of_the_world() -> bool:
+	var origin := Vector2.ZERO
+	var parent := get_parent() as Node2D
+	if parent != null:
+		origin = parent.global_position
+	var rel: Vector2 = global_position - origin
+	return rel.y > WORLD_FALL_LIMIT_Y or absf(rel.x) > WORLD_SIDE_LIMIT_X
+
 func _physics_process(delta: float) -> void:
 	_sync_spawn_ghosting()
 	if not alive:
 		return
-	if global_position.y > WORLD_FALL_LIMIT_Y or absf(global_position.x) > WORLD_SIDE_LIMIT_X:
+	if _is_out_of_the_world():
 		eliminate()
 		return
 	if _rig_is_live():
