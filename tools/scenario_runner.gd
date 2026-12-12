@@ -1398,6 +1398,7 @@ const SCENARIO_NAMES: PackedStringArray = [
 	"bot_route_map_of_summit_1299",
 	"bot_leaves_summit_tower_by_a_step_1299",
 	"bot_swings_when_propped_on_its_axe_1299",
+	"player_past_the_world_edge_is_eliminated_1299",
 	"bot_held_still_in_air_does_not_count_as_propped_1299",
 	"bot_perched_on_a_rival_does_not_count_as_propped_1299",
 	"bot_knocked_off_its_prop_lets_go_1299",
@@ -4634,6 +4635,8 @@ func _run_scenario(name: String) -> Array[String]:
 			return await _bot_route_map_of_summit_1299()
 		"bot_leaves_summit_tower_by_a_step_1299":
 			return await _bot_leaves_summit_tower_by_a_step_1299()
+		"player_past_the_world_edge_is_eliminated_1299":
+			return await _scenario_player_past_the_world_edge_is_eliminated_1299()
 		"bot_swings_when_propped_on_its_axe_1299":
 			return await _scenario_bot_swings_when_propped_on_its_axe_1299()
 		"bot_held_still_in_air_does_not_count_as_propped_1299":
@@ -66458,6 +66461,27 @@ func _bot_leaves_summit_tower_by_a_step_1299() -> Array[String]:
 			break
 	if not stepped:
 		failures.append("the bot did not get from the tower on to a step in 10 s (it was at %s)" % players[0].global_position)
+	await _teardown(stage)
+	return failures
+## #1299: the floor kill zone is 8000 px wide, so a player flung past its edge fell
+## beside it forever, alive, and a Stock round never ended. Far below the stage or far
+## to a side the player is eliminated; a player near the edge of the zone is not.
+func _scenario_player_past_the_world_edge_is_eliminated_1299() -> Array[String]:
+	var failures: Array[String] = []
+	var stage: Node2D = _new_stage()
+	var near: RigidBody2D = _spawn_player(stage, Vector2(6000.0, 500.0))
+	var low: RigidBody2D = _spawn_player(stage, Vector2(7000.0, 10100.0))
+	var wide: RigidBody2D = _spawn_player(stage, Vector2(20100.0, 0.0))
+	near.gravity_scale = 0.0
+	wide.gravity_scale = 0.0
+	await _await_ticks(ROSTER_SWAP_TICKS)
+	await _await_ticks(5)
+	if not near.alive:
+		failures.append("a player at x=6000, y=500 was eliminated (inside the world)")
+	if low.alive:
+		failures.append("a player at y=10100 was still alive")
+	if wide.alive:
+		failures.append("a player at x=20100 was still alive")
 	await _teardown(stage)
 	return failures
 ## Issue #1299: a bot propped on its own planted head swings again. A heavy
